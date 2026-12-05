@@ -216,7 +216,7 @@ function viewSettings() {
     <details class="help"><summary>How do I get a token?</summary>
       <ol>
         <li>On GitHub open <b>Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token</b>.</li>
-        <li><b>Repository access</b>: <i>Only select repositories</i> → the studio repository.</li>
+        <li><b>Repository access</b>: <i>Only select repositories</i> → <b>${cfg.repo || 'sanskrit-sutra-generation'}</b> (the repository named above).</li>
         <li><b>Permissions</b>: <i>Contents</i>: Read and write, <i>Issues</i>: Read and write (Metadata: Read is added automatically).</li>
         <li>Choose an expiry, generate, and paste the token above.</li>
       </ol>
