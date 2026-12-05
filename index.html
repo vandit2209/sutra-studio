@@ -2,12 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#8a3b12">
   <meta name="robots" content="noindex">
   <title>Sutra Studio · संस्कृत साहित्य सृजन</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600&family=Noto+Sans+Gujarati:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600&display=swap" rel="stylesheet">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>ॐ</text></svg>">
   <link rel="stylesheet" href="styles.css">
   <script src="config.js"></script>
@@ -19,9 +20,10 @@
     <span id="who" class="muted"></span>
     <span class="spacer"></span>
     <span id="sync" class="muted"></span>
-    <a href="#/settings">Settings</a>
+    <button id="lang-toggle" type="button" class="lang" data-lang="gu" lang="gu">ગુજરાતી</button>
+    <a href="#/settings" id="nav-settings">Settings</a>
   </header>
-  <div id="banner" class="banner" hidden>New changes arrived (Claude finished or someone edited). <button id="banner-refresh">Refresh</button></div>
+  <div id="banner" class="banner" hidden><span id="banner-text">New changes arrived (Claude finished or someone edited).</span> <button id="banner-refresh">Refresh</button></div>
   <main id="app"><noscript>This studio needs JavaScript.</noscript></main>
   <div id="menu" class="menu" role="menu" hidden></div>
   <dialog id="dialog"></dialog>

@@ -1,6 +1,7 @@
 // Sutra Studio: the website. Reads and writes the private content repository through the GitHub API.
 import { Repo, ConflictError, GitHubError, bytesToBase64 } from './github.js';
 import * as M from './model.js';
+import { t, getLang, setLang, LANG_NAMES } from './i18n.js';
 
 // Mirrors tools/chandas.py (metres the checker supports). Free text is also accepted.
 const METRES = [
@@ -13,12 +14,9 @@ const METRES = [
 ];
 const metreName = (key) => METRES.find(([k]) => k === key)?.[1] || key || '';
 
-const STATE_LABEL = {
-  queued: 'Waiting for Claude', running: 'Claude is working', done: 'Ready for review',
-  failed: 'Failed', stuck: 'Not picked up', unknown: 'Unknown',
-};
 const POLL_MS = (window.STUDIO_DEFAULTS || {}).pollMs || 15000;
 const MAX_UPLOAD = 90 * 1024 * 1024;
+const SMALL_SCREEN = '(max-width: 640px), (pointer: coarse)';
 
 // ---------------------------------------------------------------- html helpers
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -33,8 +31,14 @@ function fmt(v) {
 function html(strings, ...vals) {
   return raw(strings.reduce((out, s, i) => out + s + (i < vals.length ? fmt(vals[i]) : ''), ''));
 }
-const when = (d) => (d ? new Date(d).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
+/** A translation that contains markup (from our own dictionary); its variables are escaped. */
+const th = (key, vars = {}) => raw(t(key, Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, fmt(v)]))));
+const locale = () => (getLang() === 'gu' ? 'gu-IN' : undefined);
+const when = (d) => (d ? new Date(d).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const $ = (sel, root = document) => root.querySelector(sel);
+/** Translate a value from a fixed set (state, type); unknown values are shown as they are. */
+const tv = (prefix, value) => { if (!value) return ''; const s = t(`${prefix}.${value}`); return s === `${prefix}.${value}` ? value : s; };
+const typeName = (type) => tv('type', type);
 
 // ---------------------------------------------------------------- config and state
 const CFG_KEY = 'sutra-studio-config';
@@ -56,6 +60,21 @@ connect();
 
 const me = () => cfg.name || 'unknown';
 
+// ---------------------------------------------------------------- page chrome (header, banner) in the current language
+function paintChrome() {
+  const lang = getLang();
+  document.documentElement.lang = lang;
+  $('#nav-settings').textContent = t('nav.settings');
+  $('#banner-text').textContent = t('banner.text');
+  $('#banner-refresh').textContent = t('banner.refresh');
+  const other = lang === 'gu' ? 'en' : 'gu';
+  const toggle = $('#lang-toggle');
+  toggle.textContent = LANG_NAMES[other];
+  toggle.lang = other;
+  toggle.dataset.lang = other;
+}
+const synced = () => { $('#sync').textContent = t('sync.synced', { time: new Date().toLocaleTimeString(locale(), { timeStyle: 'short' }) }); };
+
 // ---------------------------------------------------------------- feedback UI
 function toast(message, kind = 'info', ms = 4000) {
   const box = $('#toasts');
@@ -63,15 +82,16 @@ function toast(message, kind = 'info', ms = 4000) {
   el.className = `toast ${kind}`;
   el.textContent = message;
   box.appendChild(el);
+  while (box.children.length > 3) box.firstElementChild.remove(); // keep the newest few
   if (ms) setTimeout(() => el.remove(), ms);
   return el;
 }
 
 function explain(e) {
   if (e instanceof GitHubError) {
-    if (e.status === 401) return 'GitHub rejected the access token. Check it in Settings.';
-    if (e.status === 403 || e.status === 404) return `GitHub said: ${e.message}. Does the token have access to ${repo?.fullName}?`;
-    return `GitHub error ${e.status}: ${e.message}`;
+    if (e.status === 401) return t('err.token');
+    if (e.status === 403 || e.status === 404) return t('err.access', { msg: e.message, repo: repo?.fullName || '' });
+    return t('err.github', { status: e.status, msg: e.message });
   }
   return e?.message || String(e);
 }
@@ -82,22 +102,22 @@ let pendingNav = null;
 const navigateAfter = (hash) => { pendingNav = hash; };
 /** Run a write, show progress, then reload the repository state and re-render. */
 async function act(label, fn) {
-  if (busy) { toast('Please wait for the previous action to finish.'); return; }
+  if (busy) { toast(t('act.wait')); return; }
   busy = true;
   document.body.classList.add('busy');
-  const t = toast(`${label}…`, 'info', 0);
+  const tst = toast(`${label}…`, 'info', 0);
   try {
     const sha = await fn();
     snap = sha ? await repo.snapshot(sha) : await repo.latest();
-    t.remove();
-    toast(`${label}: done`, 'ok');
+    tst.remove();
+    toast(t('act.done', { label }), 'ok', 2500);
     closeDialog();
     const nav = pendingNav;
     pendingNav = null;
     if (nav && nav !== location.hash) location.hash = nav; // hashchange renders
     else await render();
   } catch (e) {
-    t.remove();
+    tst.remove();
     toast(explain(e), 'error', 9000);
     console.error(e);
   } finally {
@@ -129,18 +149,19 @@ async function render() {
   const { parts, query } = parseRoute();
   ctx = { query };
   const app = $('#app');
+  paintChrome();
   hideMenu();
   $('#who').textContent = cfg.name ? `${cfg.name} · ${repo?.fullName || ''}` : '';
   if (!repo || parts[0] === 'settings') { app.innerHTML = fmt(viewSettings()); return; }
   try {
     if (!snap) {
-      app.innerHTML = '<p class="muted">Loading…</p>';
+      app.innerHTML = fmt(html`<p class="muted">${t('loading')}</p>`);
       snap = await repo.latest();
     }
     let view;
     if (parts[0] === 'p' && parts[1]) {
       ctx.pid = parts[1];
-      if (!snap.has(M.paths.project(ctx.pid))) view = html`<p>Project not found. <a href="#/">All projects</a></p>`;
+      if (!snap.has(M.paths.project(ctx.pid))) view = html`<p>${t('err.notFound')} <a href="#/">${t('err.allProjects')}</a></p>`;
       else if (parts[2] === 'i' && parts[3]) { ctx.iid = parts[3]; view = await viewInstance(); }
       else { ctx.tab = parts[2] || 'kavya'; view = await viewProject(); }
     } else {
@@ -149,14 +170,15 @@ async function render() {
     if (seq !== renderSeq) return; // a newer render started meanwhile
     hideMenu();
     app.innerHTML = fmt(view);
-    $('#sync').textContent = `Synced ${new Date().toLocaleTimeString()}`;
+    document.body.classList.remove('has-bulkbar');
+    synced();
     $('#banner').hidden = true;
     const focus = query.get('c');
     if (focus) document.getElementById(`cand-${focus}`)?.scrollIntoView({ block: 'center' });
   } catch (e) {
     if (seq !== renderSeq) return;
-    app.innerHTML = fmt(html`<div class="panel error"><h2>Could not load the studio</h2><p>${explain(e)}</p>
-      <p><a href="#/settings">Open settings</a></p></div>`);
+    app.innerHTML = fmt(html`<div class="panel error"><h2>${t('err.load')}</h2><p>${explain(e)}</p>
+      <p><a href="#/settings">${t('err.openSettings')}</a></p></div>`);
     console.error(e);
   }
 }
@@ -202,25 +224,24 @@ async function issueFor(iid) {
 // ---------------------------------------------------------------- views
 function viewSettings() {
   return html`<section class="panel narrow">
-    <h1>Settings</h1>
-    <p>The studio keeps everything in a private GitHub repository. It needs a personal access token
-      to read and write it. The token is stored only in this browser.</p>
+    <h1>${t('settings.title')}</h1>
+    <p>${t('settings.intro')}</p>
     <form data-form="settings" class="stack">
-      <label>Your name <small>(recorded on approvals)</small><input name="name" required value="${cfg.name}"></label>
-      <label>Repository owner<input name="owner" required value="${cfg.owner}" placeholder="github-user"></label>
-      <label>Repository name<input name="repo" required value="${cfg.repo}" placeholder="sanskrit-sutra-generation"></label>
-      <label>Access token<input name="token" type="password" required value="${cfg.token}" autocomplete="off" placeholder="github_pat_…"></label>
-      <div class="row"><button class="primary">Save and connect</button>
-        ${repo ? html`<button type="button" data-action="forget">Forget token on this device</button>` : ''}</div>
+      <label>${t('settings.name')} <small>${t('settings.nameHint')}</small><input name="name" required value="${cfg.name}" autocomplete="name"></label>
+      <label>${t('settings.owner')}<input name="owner" required value="${cfg.owner}" placeholder="github-user" autocapitalize="off"></label>
+      <label>${t('settings.repo')}<input name="repo" required value="${cfg.repo}" placeholder="sanskrit-sutra-generation" autocapitalize="off"></label>
+      <label>${t('settings.token')}<input name="token" type="password" required value="${cfg.token}" autocomplete="off" placeholder="github_pat_…"></label>
+      <div class="row"><button class="primary">${t('settings.save')}</button>
+        ${repo ? html`<button type="button" data-action="forget">${t('settings.forget')}</button>` : ''}</div>
     </form>
-    <details class="help"><summary>How do I get a token?</summary>
+    <details class="help"><summary>${t('settings.how')}</summary>
       <ol>
-        <li>On GitHub open <b>Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token</b>.</li>
-        <li><b>Repository access</b>: <i>Only select repositories</i> → <b>${cfg.repo || 'sanskrit-sutra-generation'}</b> (the repository named above).</li>
-        <li><b>Permissions</b>: <i>Contents</i>: Read and write, <i>Issues</i>: Read and write (Metadata: Read is added automatically).</li>
-        <li>Choose an expiry, generate, and paste the token above.</li>
+        <li>${th('settings.step1')}</li>
+        <li>${th('settings.step2', { repo: cfg.repo || 'sanskrit-sutra-generation' })}</li>
+        <li>${th('settings.step3')}</li>
+        <li>${t('settings.step4')}</li>
       </ol>
-      <p>Anyone with this token can change the repository, so do not share it. Use <i>Forget token</i> on shared computers.</p>
+      <p>${th('settings.warn')}</p>
     </details>
   </section>`;
 }
@@ -236,36 +257,33 @@ async function viewHome() {
     return html`<a class="card" href="${link('p', pid)}">
       <h2 class="dev">${project.title}</h2>
       <p class="muted">${project.description || ''}</p>
-      <p>${verses} approved verses · ${kavya.sargas.length} sargas</p>
-      <p>${active ? html`<span class="badge running">${active} generating</span>` : ''}
-         ${toReview ? html`<span class="badge done">${toReview} to review</span>` : ''}</p>
+      <p>${t('home.stats', { n: verses, s: kavya.sargas.length })}</p>
+      <p>${active ? html`<span class="badge running">${t('home.generating', { n: active })}</span>` : ''}
+         ${toReview ? html`<span class="badge done">${t('home.toReview', { n: toReview })}</span>` : ''}</p>
     </a>`;
   }));
   return html`<section>
-    <h1>Projects</h1>
-    <div class="cards">${cards.length ? cards : html`<p class="muted">No projects yet. Create the first one below.</p>`}</div>
+    <h1>${t('home.title')}</h1>
+    <div class="cards">${cards.length ? cards : html`<p class="muted">${t('home.empty')}</p>`}</div>
   </section>
   <section class="panel narrow">
-    <h2>New project</h2>
+    <h2>${t('home.new')}</h2>
     <form data-form="new-project" class="stack">
-      <label>Title <small>(Devanagari is fine)</small><input name="title" required placeholder="e.g. गुरुगुणमहाकाव्यम्"></label>
-      <label>Short id <small>(letters, digits, dashes; used in file names)</small><input name="id" pattern="([a-z0-9]|-)*" placeholder="guru-guna-mahakavya"></label>
-      <label>Description<textarea name="description" rows="2"></textarea></label>
-      <button class="primary">Create project</button>
+      <label>${t('home.titleField')} <small>${t('home.titleHint')}</small><input name="title" required placeholder="e.g. गुरुगुणमहाकाव्यम्"></label>
+      <label>${t('home.id')} <small>${t('home.idHint')}</small><input name="id" pattern="([a-z0-9]|-)*" placeholder="guru-guna-mahakavya" autocapitalize="off"></label>
+      <label>${t('home.description')}<textarea name="description" rows="2"></textarea></label>
+      <button class="primary">${t('home.create')}</button>
     </form>
   </section>`;
 }
 
-const TABS = [
-  ['kavya', 'Mahākāvya'], ['generate', 'Generate'], ['instances', 'Instances'], ['sources', 'Sources'],
-  ['skills', 'Skills'], ['instructions', 'Instructions'], ['history', 'History'],
-];
+const TABS = ['kavya', 'generate', 'instances', 'sources', 'skills', 'instructions', 'history'];
 
 function projectHeader(project, active) {
   return html`<header class="project-head">
-    <p class="crumbs"><a href="#/">Projects</a> /</p>
+    <p class="crumbs"><a href="#/">${t('home.title')}</a> /</p>
     <h1 class="dev">${project.title}</h1>
-    <nav class="tabs">${TABS.map(([k, label]) => html`<a href="${link('p', project.id || ctx.pid, k)}" class="${k === active ? 'active' : ''}">${label}</a>`)}</nav>
+    <nav class="tabs">${TABS.map((k) => html`<a href="${link('p', project.id || ctx.pid, k)}" class="${k === active ? 'active' : ''}">${t(`tab.${k}`)}</a>`)}</nav>
   </header>`;
 }
 
@@ -280,28 +298,28 @@ async function viewProject() {
     instructions: () => tabInstructions(),
     history: () => tabHistory(),
   }[ctx.tab];
-  if (!body) return html`<p>Unknown tab.</p>`;
+  if (!body) return html`<p>${t('unknown.tab')}</p>`;
   return html`${projectHeader({ ...project, id: ctx.pid }, ctx.tab)}${await body()}`;
 }
 
 function tabKavya(kavya) {
   const sargas = kavya.sargas.map((s, si) => html`<section class="sarga">
-    <h2 class="dev">${s.title} <button class="icon" title="Rename sarga" data-action="rename-sarga" data-sarga="${s.id}">✎</button></h2>
-    ${s.verses.length ? s.verses.map((v, vi) => html`<article class="verse" tabindex="0" data-verse="${v.id}">
+    <h2 class="dev">${s.title} <button class="icon" title="${t('kavya.rename')}" aria-label="${t('kavya.rename')}" data-action="rename-sarga" data-sarga="${s.id}">✎</button></h2>
+    ${s.verses.length ? s.verses.map((v, vi) => html`<article class="verse" id="verse-${v.id}" tabindex="0" data-verse="${v.id}">
         <div class="num">${si + 1}.${vi + 1}</div>
         <div class="text dev">${v.text}</div>
-        <button class="icon more" title="Options (or right-click the verse)" data-action="verse-menu" data-verse="${v.id}">⋯</button>
+        <button class="icon more" title="${t('kavya.options')}" aria-label="${t('kavya.options')}" data-action="verse-menu" data-verse="${v.id}">⋯</button>
       </article>`)
-    : html`<p class="muted">No verses yet. Approve candidates from an instance to add them here.</p>`}
+    : html`<p class="muted">${t('kavya.empty')}</p>`}
   </section>`);
-  return html`<p class="muted hint">Right-click a verse (or use ⋯) to see where it came from, edit, reorder, or send it back to staging.</p>
+  return html`<p class="muted hint">${t('kavya.hint')}</p>
     ${sargas}
-    <p><button data-action="add-sarga">+ Add sarga</button></p>`;
+    <p><button data-action="add-sarga">${t('kavya.addSarga')}</button></p>`;
 }
 
 function metreOptions(selected = '') {
   return html`<datalist id="metres">${METRES.map(([k, n]) => html`<option value="${k}">${n}</option>`)}</datalist>
-    <input name="chandas" list="metres" value="${selected}" placeholder="any (Claude chooses)">`;
+    <input name="chandas" list="metres" value="${selected}" placeholder="${t('gen.metreAny')}" autocapitalize="off">`;
 }
 
 async function tabGenerate(project, kavya) {
@@ -311,53 +329,56 @@ async function tabGenerate(project, kavya) {
   const pr = parent?.request || {};
   const enabled = new Set(parent ? pr.skills || [] : project.default_skills || []);
   const sargaSel = pr.context?.sarga || kavya.sargas[kavya.sargas.length - 1]?.id;
+  const parentLink = html`<a href="${link('p', ctx.pid, 'i', parentId || '')}">${pr.title || parentId}</a>`;
   return html`<section class="panel narrow">
-    <h2>New generation</h2>
-    ${parent ? html`<p class="note">Continuing in the context of <a href="${link('p', ctx.pid, 'i', parentId)}">${pr.title || parentId}</a>:
-      Claude will read that instance (its request, candidates and your decisions) first.</p>` : ''}
+    <h2>${t('gen.title')}</h2>
+    ${parent ? html`<p class="note">${th('gen.continuing', { link: parentLink })}</p>` : ''}
     <form data-form="generate" class="stack">
       <input type="hidden" name="parent" value="${parentId || ''}">
-      <label>Short title<input name="title" required value="${parent ? `${pr.title || ''} (continued)` : ''}" placeholder="e.g. गुरुवन्दना"></label>
-      <label>Subject / प्रसंग<textarea name="brief" rows="3" required>${pr.brief || ''}</textarea></label>
+      <label>${t('gen.shortTitle')}<input name="title" required value="${parent ? `${pr.title || ''} ${t('gen.continued')}` : ''}" placeholder="e.g. गुरुवन्दना"></label>
+      <label>${t('gen.subject')}<textarea name="brief" rows="3" required>${pr.brief || ''}</textarea></label>
       <div class="grid2">
-        <label>Metre / छन्दः${metreOptions(pr.chandas || '')}</label>
-        <label>Number of verses<input name="count" type="number" min="1" max="50" value="${pr.count || 5}"></label>
+        <label>${t('gen.metre')}${metreOptions(pr.chandas || '')}</label>
+        <label>${t('gen.count')}<input name="count" type="number" inputmode="numeric" min="1" max="50" value="${pr.count || 5}"></label>
       </div>
-      <label>Special directions / विशेषनिर्देशः<textarea name="instructions" rows="3">${pr.instructions || ''}</textarea></label>
+      <label>${t('gen.directions')}<textarea name="instructions" rows="3">${pr.instructions || ''}</textarea></label>
       <div class="grid2">
-        <label>Intended sarga<select name="sarga">${kavya.sargas.map((s) => html`<option value="${s.id}" ${s.id === sargaSel ? 'selected' : ''}>${s.title}</option>`)}</select></label>
-        <label>Parallel variants <small>(separate Claude runs, compare later)</small>
+        <label>${t('gen.sarga')}<select name="sarga">${kavya.sargas.map((s) => html`<option value="${s.id}" ${s.id === sargaSel ? 'selected' : ''}>${s.title}</option>`)}</select></label>
+        <label>${t('gen.variants')} <small>${t('gen.variantsHint')}</small>
           <select name="variants"><option>1</option><option>2</option><option>3</option></select></label>
       </div>
-      <label class="check"><input type="checkbox" name="include_kavya" ${pr.context?.include_kavya === false ? '' : 'checked'}> Let Claude read the approved verses for continuity</label>
-      <fieldset><legend>Skills for this run</legend>
-        ${skills.length ? skills.map((s) => html`<label class="check" title="${s.description}"><input type="checkbox" name="skill" value="${s.dir}" ${enabled.has(s.dir) ? 'checked' : ''}> ${s.name}
-          <small class="muted">${s.description}</small></label>`) : html`<p class="muted">No skills in the repository.</p>`}
+      <label class="check"><input type="checkbox" name="include_kavya" ${pr.context?.include_kavya === false ? '' : 'checked'}> ${t('gen.includeKavya')}</label>
+      <fieldset><legend>${t('gen.skills')}</legend>
+        ${skills.length ? skills.map((s) => html`<label class="check" title="${s.description}"><input type="checkbox" name="skill" value="${s.dir}" ${enabled.has(s.dir) ? 'checked' : ''}> <span>${s.name}
+          <small class="muted">${s.description}</small></span></label>`) : html`<p class="muted">${t('gen.noSkills')}</p>`}
       </fieldset>
-      <button class="primary">Send to Claude</button>
-      <p class="muted">Claude works in the background. You can close this page; results appear under Instances.</p>
+      <button class="primary">${t('gen.send')}</button>
+      <p class="muted">${t('gen.background')}</p>
     </form>
   </section>`;
 }
 
 function stateBadge(state) {
-  return html`<span class="badge ${state}">${STATE_LABEL[state] || state}</span>`;
+  return html`<span class="badge ${state}">${tv('state', state)}</span>`;
 }
+
+const countsText = (c) => t('inst.counts', { a: c.approved, r: c.rejected, p: c.pending });
 
 async function tabInstances() {
   const instances = await loadInstances(ctx.pid);
-  if (!instances.length) return html`<p class="muted">No instances yet. <a href="${link('p', ctx.pid, 'generate')}">Start a generation</a>.</p>`;
-  return html`<table class="list">
-    <thead><tr><th>Created</th><th>Title</th><th>Type</th><th>Status</th><th>Review</th></tr></thead>
+  if (!instances.length) return html`<p class="muted">${t('inst.none')} <a href="${link('p', ctx.pid, 'generate')}">${t('inst.start')}</a>.</p>`;
+  const cols = { created: t('inst.created'), title: t('inst.title'), type: t('f.type'), status: t('f.status'), review: t('inst.review') };
+  return html`<table class="list responsive">
+    <thead><tr>${Object.values(cols).map((c) => html`<th>${c}</th>`)}</tr></thead>
     <tbody>${instances.map((i) => {
       const c = M.reviewCounts(i.candidates, i.review);
       return html`<tr>
-        <td>${when(i.request.created_at)}<br><small class="muted">${i.request.created_by || ''}</small></td>
-        <td><a href="${link('p', ctx.pid, 'i', i.iid)}" class="dev">${i.request.title || i.iid}</a>
-          ${i.request.group ? html`<br><small class="muted">variant group ${i.request.group.slice(-4)}</small>` : ''}</td>
-        <td>${i.request.type || ''}</td>
-        <td>${stateBadge(i.state)}</td>
-        <td>${c.total ? `${c.approved} approved · ${c.rejected} rejected · ${c.pending} pending` : ''}</td>
+        <td data-label="${cols.title}" class="title-cell"><a href="${link('p', ctx.pid, 'i', i.iid)}" class="dev">${i.request.title || i.iid}</a>
+          ${i.request.group ? html`<br><small class="muted">${t('inst.group', { g: i.request.group.slice(-4) })}</small>` : ''}</td>
+        <td data-label="${cols.created}">${when(i.request.created_at)} <small class="muted">${i.request.created_by || ''}</small></td>
+        <td data-label="${cols.type}">${typeName(i.request.type)}</td>
+        <td data-label="${cols.status}">${stateBadge(i.state)}</td>
+        <td data-label="${cols.review}">${c.total ? countsText(c) : ''}</td>
       </tr>`;
     })}</tbody></table>`;
 }
@@ -372,8 +393,29 @@ function checkBadge(check, chandas) {
 function fieldsList(fields) {
   const entries = Object.entries(fields || {});
   if (!entries.length) return '';
-  return html`<details><summary>Details (${entries.map(([k]) => k).join(', ')})</summary>
+  return html`<details class="fields"><summary>${t('rev.details', { keys: entries.map(([k]) => k).join(', ') })}</summary>
     <dl>${entries.map(([k, v]) => html`<dt>${k}</dt><dd class="dev">${typeof v === 'string' ? v : JSON.stringify(v)}</dd>`)}</dl></details>`;
+}
+
+/** The buttons under one candidate: what can be decided depends on its current state. */
+function decideButtons(c, st, where, verseId) {
+  const revise = html`<button type="button" data-action="revise-dialog" data-cand="${c.id}">${t('rev.revise')}</button>`;
+  if (st === 'approved') {
+    return html`<footer class="decide">
+      <span class="in-kavya">${where ? t('rev.inKavya', { n: where }) : t('rstate.approved')}</span>
+      ${verseId ? html`<a class="button" href="${link('p', ctx.pid, 'kavya')}" data-verse-link="${verseId}">${t('rev.viewKavya')}</a>` : ''}
+      ${revise}</footer>`;
+  }
+  if (st === 'rejected') {
+    return html`<footer class="decide">
+      <button type="button" class="ok" data-action="decide" data-op="approve" data-cand="${c.id}">${t('rev.approveAnyway')}</button>
+      <button type="button" data-action="decide" data-op="reset" data-cand="${c.id}">${t('rev.undoReject')}</button>
+      ${revise}</footer>`;
+  }
+  return html`<footer class="decide">
+    <button type="button" class="ok" data-action="decide" data-op="approve" data-cand="${c.id}">${t('rev.approve')}</button>
+    <button type="button" class="danger" data-action="decide" data-op="reject" data-cand="${c.id}">${t('rev.reject')}</button>
+    ${revise}</footer>`;
 }
 
 async function viewInstance() {
@@ -388,69 +430,78 @@ async function viewInstance() {
   const cands = candidates?.candidates || [];
   const lastSarga = kavya.sargas[kavya.sargas.length - 1]?.id;
   const targetSarga = r.context?.sarga && kavya.sargas.some((s) => s.id === r.context.sarga) ? r.context.sarga : lastSarga;
+  const parentLink = r.parent ? html`<a href="${link('p', ctx.pid, 'i', r.parent.instance)}">${r.parent.instance}</a>` : '';
 
   const meta = html`<dl class="meta">
-    <dt>Type</dt><dd>${r.type}</dd>
-    ${r.brief ? html`<dt>Subject</dt><dd class="dev">${r.brief}</dd>` : ''}
-    ${r.chandas ? html`<dt>Metre</dt><dd>${metreName(r.chandas)}</dd>` : ''}
-    ${r.count ? html`<dt>Verses</dt><dd>${r.count}</dd>` : ''}
-    ${r.instructions ? html`<dt>Directions</dt><dd class="dev">${r.instructions}</dd>` : ''}
-    ${r.feedback ? html`<dt>Feedback</dt><dd class="dev">${r.feedback}</dd>` : ''}
-    ${r.source ? html`<dt>Source</dt><dd>${r.source} ${r.pages ? `(pages ${r.pages})` : ''}</dd>` : ''}
-    ${r.skills?.length ? html`<dt>Skills</dt><dd>${r.skills.join(', ')}</dd>` : ''}
-    ${r.parent ? html`<dt>Context</dt><dd>continues <a href="${link('p', ctx.pid, 'i', r.parent.instance)}">${r.parent.instance}</a>
-       ${r.parent.candidates?.length ? `(candidates ${r.parent.candidates.join(', ')})` : ''}</dd>` : ''}
-    <dt>Requested</dt><dd>${when(r.created_at)} by ${r.created_by || '?'}</dd>
-    <dt>Status</dt><dd>${stateBadge(inst.state)} ${status.message || ''}
+    <dt>${t('f.type')}</dt><dd>${typeName(r.type)}</dd>
+    ${r.brief ? html`<dt>${t('f.subject')}</dt><dd class="dev">${r.brief}</dd>` : ''}
+    ${r.chandas ? html`<dt>${t('f.metre')}</dt><dd>${metreName(r.chandas)}</dd>` : ''}
+    ${r.count ? html`<dt>${t('f.verses')}</dt><dd>${r.count}</dd>` : ''}
+    ${r.instructions ? html`<dt>${t('f.directions')}</dt><dd class="dev">${r.instructions}</dd>` : ''}
+    ${r.feedback ? html`<dt>${t('f.feedback')}</dt><dd class="dev">${r.feedback}</dd>` : ''}
+    ${r.source ? html`<dt>${t('f.source')}</dt><dd>${r.source} ${r.pages ? t('f.pages', { p: r.pages }) : ''}</dd>` : ''}
+    ${r.skills?.length ? html`<dt>${t('f.skills')}</dt><dd>${r.skills.join(', ')}</dd>` : ''}
+    ${r.parent ? html`<dt>${t('f.context')}</dt><dd>${th('f.continues', { link: parentLink })}
+       ${r.parent.candidates?.length ? t('f.candidates', { ids: r.parent.candidates.join(', ') }) : ''}</dd>` : ''}
+    <dt>${t('f.requested')}</dt><dd>${t('f.byWhen', { when: when(r.created_at), who: r.created_by || '?' })}</dd>
+    <dt>${t('f.status')}</dt><dd>${stateBadge(inst.state)} ${status.message || ''}
       ${issue ? html` · <a href="${issue.html_url}" target="_blank" rel="noopener">issue #${issue.number}</a>` : ''}</dd>
   </dl>`;
 
   const stuck = ['stuck', 'failed', 'unknown'].includes(inst.state) || (inst.state === 'queued' && !issue);
   const related = followUps.length || siblings.length ? html`<p>
-    ${siblings.length ? html`Variants: ${siblings.map((i) => html`<a href="${link('p', ctx.pid, 'i', i.iid)}">${i.iid.slice(-4)}</a> `)}` : ''}
-    ${followUps.length ? html`Follow-ups: ${followUps.map((i) => html`<a href="${link('p', ctx.pid, 'i', i.iid)}">${i.request.title || i.iid}</a> `)}` : ''}
+    ${siblings.length ? html`${t('inst.variants')} ${siblings.map((i) => html`<a href="${link('p', ctx.pid, 'i', i.iid)}">${i.iid.slice(-4)}</a> `)}` : ''}
+    ${followUps.length ? html`${t('inst.followUps')} ${followUps.map((i) => html`<a href="${link('p', ctx.pid, 'i', i.iid)}">${i.request.title || i.iid}</a> `)}` : ''}
   </p>` : '';
 
   const candidateCards = cands.map((c) => {
     const rv = review?.[c.id];
     const st = rv?.state || 'pending';
     const where = rv?.verse ? M.verseNumber(kavya, rv.verse) : '';
-    return html`<article class="candidate ${st} ${focus === c.id ? 'focus' : ''}" id="cand-${c.id}">
+    const bad = c.chandas_check?.ok === false;
+    const [revInst, revCand] = (c.revises || '').split('/');
+    return html`<article class="candidate ${st} ${focus === c.id ? 'focus' : ''} ${bad ? 'metre-bad' : ''}" id="cand-${c.id}">
       <header>
-        <label class="check"><input type="checkbox" name="cand" value="${c.id}" ${st === 'approved' ? 'disabled' : ''}> <b>${c.id}</b></label>
+        <label class="pick"><input type="checkbox" name="cand" value="${c.id}" ${st === 'approved' ? 'disabled' : ''}> <b>${c.id}</b></label>
         ${checkBadge(c.chandas_check, c.chandas)}
-        <span class="badge ${st}">${st}${where ? ` → ${where}` : ''}</span>
-        ${c.revises ? html`<small class="muted">revises <a href="${link('p', ctx.pid, 'i', c.revises.split('/')[0])}?c=${c.revises.split('/')[1]}">${c.revises}</a></small>` : ''}
+        <span class="badge ${st}">${tv('rstate', st)}${where ? ` → ${where}` : ''}</span>
+        ${c.revises ? html`<small class="muted">${th('rev.revises', { link: html`<a href="${link('p', ctx.pid, 'i', revInst)}?c=${revCand || ''}">${c.revises}</a>` })}</small>` : ''}
       </header>
       <div class="text dev">${c.text}</div>
       ${c.notes ? html`<p class="muted">${c.notes}</p>` : ''}
-      ${c.chandas_check?.ok === false ? html`<ul class="problems">${(c.chandas_check.problems || []).map((p) => html`<li>${p}</li>`)}</ul>` : ''}
+      ${bad ? html`<ul class="problems">${(c.chandas_check.problems || []).map((p) => html`<li>${p}</li>`)}</ul>` : ''}
       ${fieldsList(c.fields)}
+      ${decideButtons(c, st, where, rv?.verse)}
     </article>`;
   });
 
+  const counts = M.reviewCounts(candidates, review);
   return html`${projectHeader({ ...project, id: ctx.pid }, 'instances')}
     <section class="panel">
       <h2 class="dev">${r.title || ctx.iid}</h2>
       ${meta}
-      ${stuck ? html`<p class="note">Not finished? If Claude never picked this up, check that the routine exists
-        and has its GitHub issue trigger on, then <button data-action="ring" data-iid="${ctx.iid}">Ask Claude again</button></p>` : ''}
+      ${stuck ? html`<p class="note">${t('inst.stuck')} <button data-action="ring" data-iid="${ctx.iid}">${t('inst.ring')}</button></p>` : ''}
       ${related}
-      <p><a class="button" href="${link('p', ctx.pid, 'generate')}?parent=${ctx.iid}">Continue in this context →</a></p>
+      <p><a class="button" href="${link('p', ctx.pid, 'generate')}?parent=${ctx.iid}">${t('inst.continue')}</a></p>
     </section>
     ${candidates?.summary ? html`<p class="summary">${candidates.summary}</p>` : ''}
     ${cands.length ? html`<form data-form="review" class="review">
-        <div class="actions sticky">
-          <button type="button" data-action="select-all">Select all pending</button>
-          <label>Add to <select name="sarga">${kavya.sargas.map((s) => html`<option value="${s.id}" ${s.id === targetSarga ? 'selected' : ''}>${s.title}</option>`)}</select></label>
-          <button class="primary" name="op" value="approve">Approve selected</button>
-          <button name="op" value="reject">Reject</button>
-          <button name="op" value="reset">Undo decision</button>
-          <button type="button" data-action="revise-dialog">Revise selected…</button>
+        <div class="review-head">
+          <label class="target">${t('rev.target')} <select name="sarga">${kavya.sargas.map((s) => html`<option value="${s.id}" ${s.id === targetSarga ? 'selected' : ''}>${s.title}</option>`)}</select></label>
+          <span class="muted small">${countsText(counts)}</span>
+          ${counts.pending ? html`<button type="button" data-action="select-all">${t('rev.selectAll')}</button>` : ''}
         </div>
         ${candidateCards}
-      </form>` : inst.state === 'done' && r.type === 'ingest' ? '' : html`<p class="muted">No candidates yet.</p>`}
-    ${inst.notes ? html`<details class="panel" ${cands.length ? '' : 'open'}><summary>Claude's notes</summary><pre class="notes dev">${inst.notes}</pre></details>` : ''}`;
+        <div class="bulkbar" hidden>
+          <span class="count"></span>
+          <button class="ok" name="op" value="approve">${t('rev.approveSel')}</button>
+          <button class="danger" name="op" value="reject">${t('rev.rejectSel')}</button>
+          <button name="op" value="reset">${t('rev.resetSel')}</button>
+          <button type="button" data-action="revise-dialog">${t('rev.reviseSel')}</button>
+          <button type="button" class="ghost" data-action="clear-selection">${t('rev.clear')}</button>
+        </div>
+      </form>` : inst.state === 'done' && r.type === 'ingest' ? '' : html`<p class="muted">${t('inst.noCands')}</p>`}
+    ${inst.notes ? html`<details class="panel" ${cands.length ? '' : 'open'}><summary>${t('inst.notes')}</summary><pre class="notes dev">${inst.notes}</pre></details>` : ''}`;
 }
 
 async function tabSources() {
@@ -460,22 +511,21 @@ async function tabSources() {
     const name = path.split('/').pop();
     const transcript = snap.has(`${path}.transcript.md`);
     return html`<li><span>${name}</span>
-      ${transcript ? html`<span class="badge ok">transcribed</span>` : ''}
-      <button data-action="ingest" data-path="${path}">Transcribe with Claude…</button></li>`;
+      ${transcript ? html`<span class="badge ok">${t('src.transcribed')}</span>` : ''}
+      <button data-action="ingest" data-path="${path}">${t('src.transcribe')}</button></li>`;
   };
   return html`<section class="panel">
-    <h2>Project sources</h2>
-    ${own.length ? html`<ul class="files">${own.map(row)}</ul>` : html`<p class="muted">None yet.</p>`}
+    <h2>${t('src.title')}</h2>
+    ${own.length ? html`<ul class="files">${own.map(row)}</ul>` : html`<p class="muted">${t('src.none')}</p>`}
     <form data-form="upload" class="row">
       <input type="file" name="files" multiple required>
-      <button class="primary">Upload</button>
+      <button class="primary">${t('src.upload')}</button>
     </form>
-    <p class="muted">Text files (.txt, .md) are the most useful to Claude. Scanned PDFs and images must be
-      transcribed first (button above) before Claude can draw on them while composing.</p>
+    <p class="muted">${t('src.hint')}</p>
   </section>
   <section class="panel">
-    <h2>Shared library</h2>
-    ${shared.length ? html`<ul class="files">${shared.map(row)}</ul>` : html`<p class="muted">Empty.</p>`}
+    <h2>${t('src.shared')}</h2>
+    ${shared.length ? html`<ul class="files">${shared.map(row)}</ul>` : html`<p class="muted">${t('src.empty')}</p>`}
   </section>`;
 }
 
@@ -483,43 +533,41 @@ async function tabSkills(project) {
   const skills = await loadSkills();
   const enabled = new Set(project.default_skills || []);
   return html`<section class="panel narrow">
-    <h2>Skills</h2>
-    <p>Skills are extra instructions Claude follows during a run. Turned-on skills are pre-selected on
-      every new generation; you can still change them per run.</p>
+    <h2>${t('skills.title')}</h2>
+    <p>${t('skills.intro')}</p>
     <form data-form="skills" class="stack">
       ${skills.map((s) => html`<label class="check"><input type="checkbox" name="skill" value="${s.dir}" ${enabled.has(s.dir) ? 'checked' : ''}>
-        <b>${s.name}</b> <small class="muted">${s.description}</small></label>`)}
-      <button class="primary">Save defaults</button>
+        <span><b>${s.name}</b> <small class="muted">${s.description}</small></span></label>`)}
+      <button class="primary">${t('skills.save')}</button>
     </form>
-    <p class="muted">To add a skill, add <code>skills/&lt;name&gt;/SKILL.md</code> to the repository.</p>
+    <p class="muted">${th('skills.add', { path: html`<code>skills/&lt;name&gt;/SKILL.md</code>` })}</p>
   </section>`;
 }
 
 async function tabInstructions() {
   const [root, proj] = await Promise.all([snap.text('instructions.md'), snap.text(M.paths.projectInstructions(ctx.pid))]);
   return html`<section class="panel">
-    <h2>Project instructions</h2>
-    <p class="muted">Rules for this project only. They refine the general instructions below.</p>
+    <h2>${t('ins.project')}</h2>
+    <p class="muted">${t('ins.projectHint')}</p>
     <form data-form="instructions" class="stack"><input type="hidden" name="path" value="${M.paths.projectInstructions(ctx.pid)}">
-      <textarea name="text" rows="12" class="dev">${proj || ''}</textarea><button class="primary">Save project instructions</button></form>
+      <textarea name="text" rows="12" class="dev">${proj || ''}</textarea><button class="primary">${t('ins.saveProject')}</button></form>
   </section>
   <section class="panel">
-    <h2>General instructions (all projects)</h2>
+    <h2>${t('ins.general')}</h2>
     <form data-form="instructions" class="stack"><input type="hidden" name="path" value="instructions.md">
-      <textarea name="text" rows="16" class="dev">${root || ''}</textarea><button class="primary">Save general instructions</button></form>
+      <textarea name="text" rows="16" class="dev">${root || ''}</textarea><button class="primary">${t('ins.saveGeneral')}</button></form>
   </section>`;
 }
 
 async function tabHistory() {
   const commits = await repo.recentCommits(40);
   return html`<section class="panel">
-    <h2>History</h2>
-    <p class="muted">Every change, by people or by Claude, is saved as a step here. <b>Undo</b> puts the files
-      that step changed back the way they were, as a new step, so an undo can itself be undone.</p>
+    <h2>${t('hist.title')}</h2>
+    <p class="muted">${th('hist.intro')}</p>
     <ul class="history">${commits.map((c) => html`<li>
       <div><b>${c.commit.message.split('\n')[0]}</b><br>
         <small class="muted">${when(c.commit.author?.date)} · ${c.commit.author?.name || ''} · ${c.sha.slice(0, 7)}</small></div>
-      ${c.parents.length === 1 ? html`<button data-action="undo" data-sha="${c.sha}">Undo</button>` : ''}
+      ${c.parents.length === 1 ? html`<button data-action="undo" data-sha="${c.sha}">${t('hist.undo')}</button>` : ''}
     </li>`)}</ul>
   </section>`;
 }
@@ -527,47 +575,55 @@ async function tabHistory() {
 // ---------------------------------------------------------------- verse context menu and origin
 function showMenu(verseId, x, y) {
   const menu = $('#menu');
+  const sheet = window.matchMedia(SMALL_SCREEN).matches;
   menu.innerHTML = fmt(html`
-    <button data-action="origin" data-verse="${verseId}">Show origin</button>
-    <button data-action="edit-verse" data-verse="${verseId}">Edit text…</button>
-    <button data-action="move-verse" data-verse="${verseId}" data-delta="-1">Move up</button>
-    <button data-action="move-verse" data-verse="${verseId}" data-delta="1">Move down</button>
-    <button data-action="move-to-sarga" data-verse="${verseId}">Move to sarga…</button>
-    <button data-action="unapprove" data-verse="${verseId}" class="danger">Send back to staging</button>`);
+    <button data-action="origin" data-verse="${verseId}">${t('menu.origin')}</button>
+    <button data-action="edit-verse" data-verse="${verseId}">${t('menu.edit')}</button>
+    <button data-action="move-verse" data-verse="${verseId}" data-delta="-1">${t('menu.up')}</button>
+    <button data-action="move-verse" data-verse="${verseId}" data-delta="1">${t('menu.down')}</button>
+    <button data-action="move-to-sarga" data-verse="${verseId}">${t('menu.toSarga')}</button>
+    <button data-action="unapprove" data-verse="${verseId}" class="danger">${t('menu.unapprove')}</button>
+    ${sheet ? html`<button data-action="hide-menu" class="sheet-cancel">${t('cancel')}</button>` : ''}`);
+  menu.classList.toggle('sheet', sheet);
   menu.hidden = false;
-  const r = menu.getBoundingClientRect();
-  menu.style.left = `${Math.min(x, window.innerWidth - r.width - 8)}px`;
-  menu.style.top = `${Math.min(y, window.innerHeight - r.height - 8)}px`;
-  menu.querySelector('button').focus();
+  if (sheet) {
+    menu.style.left = '';
+    menu.style.top = '';
+  } else {
+    const r = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - r.width - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - r.height - 8))}px`;
+    menu.querySelector('button').focus();
+  }
 }
 function hideMenu() { const m = $('#menu'); if (m) m.hidden = true; }
 
 async function showOrigin(verseId) {
   const kavya = await snap.json(M.paths.kavya(ctx.pid));
   const f = M.findVerse(kavya, verseId);
-  if (!f) return toast('Verse not found.', 'error');
+  if (!f) return toast(t('origin.notFound'), 'error');
   const o = f.verse.origin || {};
   const inst = o.instance && snap.has(M.paths.file(ctx.pid, o.instance, 'request.json'))
     ? await loadInstance(ctx.pid, o.instance) : null;
   const cand = inst?.candidates?.candidates?.find((c) => c.id === o.candidate);
   const parent = inst?.request.parent?.instance;
-  openDialog(html`<h2>Origin of verse ${f.sargaIndex + 1}.${f.verseIndex + 1}</h2>
+  openDialog(html`<h2>${t('origin.title', { n: `${f.sargaIndex + 1}.${f.verseIndex + 1}` })}</h2>
     ${inst ? html`<dl class="meta">
-        <dt>Instance</dt><dd class="dev">${inst.request.title || o.instance} <small class="muted">(${inst.request.type})</small></dd>
-        ${inst.request.brief ? html`<dt>Subject</dt><dd class="dev">${inst.request.brief}</dd>` : ''}
-        ${inst.request.instructions ? html`<dt>Directions</dt><dd class="dev">${inst.request.instructions}</dd>` : ''}
-        <dt>Candidate</dt><dd>${o.candidate}${cand?.revises ? ` (revision of ${cand.revises})` : ''}</dd>
-        ${parent ? html`<dt>Built on</dt><dd><a href="${link('p', ctx.pid, 'i', parent)}" data-action="close-dialog">${parent}</a></dd>` : ''}
-        <dt>Requested</dt><dd>${when(inst.request.created_at)} by ${inst.request.created_by || '?'}</dd>
-        <dt>Approved</dt><dd>${when(o.approved_at)} by ${o.approved_by || '?'}</dd>
-      </dl>` : html`<p class="muted">The originating instance (${o.instance || 'unknown'}) is no longer in the repository.</p>`}
-    ${cand && cand.text !== f.verse.text ? html`<h3>Text as Claude first wrote it</h3><div class="text dev">${cand.text}</div>` : ''}
-    ${cand?.notes ? html`<h3>Claude's note</h3><p>${cand.notes}</p>` : ''}
-    ${(f.verse.history || []).length ? html`<h3>Edits</h3><ul>${f.verse.history.map((h) => html`<li>${when(h.at)} by ${h.by}:
+        <dt>${t('origin.instance')}</dt><dd class="dev">${inst.request.title || o.instance} <small class="muted">(${typeName(inst.request.type)})</small></dd>
+        ${inst.request.brief ? html`<dt>${t('f.subject')}</dt><dd class="dev">${inst.request.brief}</dd>` : ''}
+        ${inst.request.instructions ? html`<dt>${t('f.directions')}</dt><dd class="dev">${inst.request.instructions}</dd>` : ''}
+        <dt>${t('origin.candidate')}</dt><dd>${o.candidate}${cand?.revises ? ` ${t('origin.revisionOf', { id: cand.revises })}` : ''}</dd>
+        ${parent ? html`<dt>${t('origin.builtOn')}</dt><dd><a href="${link('p', ctx.pid, 'i', parent)}" data-action="close-dialog">${parent}</a></dd>` : ''}
+        <dt>${t('f.requested')}</dt><dd>${t('f.byWhen', { when: when(inst.request.created_at), who: inst.request.created_by || '?' })}</dd>
+        <dt>${t('origin.approved')}</dt><dd>${t('f.byWhen', { when: when(o.approved_at), who: o.approved_by || '?' })}</dd>
+      </dl>` : html`<p class="muted">${t('origin.gone', { id: o.instance || '?' })}</p>`}
+    ${cand && cand.text !== f.verse.text ? html`<h3>${t('origin.firstText')}</h3><div class="text dev">${cand.text}</div>` : ''}
+    ${cand?.notes ? html`<h3>${t('origin.note')}</h3><p>${cand.notes}</p>` : ''}
+    ${(f.verse.history || []).length ? html`<h3>${t('origin.edits')}</h3><ul>${f.verse.history.map((h) => html`<li>${t('f.byWhen', { when: when(h.at), who: h.by })}:
       <div class="text dev small">${h.text}</div></li>`)}</ul>` : ''}
-    <div class="row">
-      ${inst ? html`<a class="button primary" href="${link('p', ctx.pid, 'i', o.instance)}?c=${o.candidate}" data-action="close-dialog">Open instance</a>` : ''}
-      <button data-action="close-dialog">Close</button></div>`);
+    <div class="row dialog-actions">
+      ${inst ? html`<a class="button primary" href="${link('p', ctx.pid, 'i', o.instance)}?c=${o.candidate}" data-action="close-dialog">${t('origin.open')}</a>` : ''}
+      <button data-action="close-dialog">${t('close')}</button></div>`);
 }
 
 // ---------------------------------------------------------------- writes
@@ -596,12 +652,54 @@ async function ringDoorbell(pid, r) {
       + 'it closes this issue when done._', [M.JOB_LABEL]);
     issuesCache = null;
   } catch (e) {
-    toast(`Saved, but could not notify Claude: ${explain(e)}. Use "Ask Claude again" on the instance.`, 'error', 12000);
+    toast(t('err.ring', { err: explain(e) }), 'error', 12000);
   }
 }
 
-function selectedCandidates(form) {
-  return [...form.querySelectorAll('input[name=cand]:checked')].map((i) => i.value);
+const reviewForm = () => $('form[data-form=review]');
+function selectedCandidates(form = reviewForm()) {
+  return form ? [...form.querySelectorAll('input[name=cand]:checked')].map((i) => i.value) : [];
+}
+/** Show the selection bar while at least one candidate is ticked. */
+function updateBulkBar() {
+  const form = reviewForm();
+  const bar = form?.querySelector('.bulkbar');
+  if (!bar) return;
+  const n = selectedCandidates(form).length;
+  bar.hidden = n === 0;
+  bar.querySelector('.count').textContent = t('rev.selected', { n });
+  document.body.classList.toggle('has-bulkbar', n > 0);
+}
+
+/** Approve, reject or clear the decision on candidates of the open instance. */
+async function decide(op, ids) {
+  if (!ids.length) return toast(t('rev.needSelect'));
+  const { pid, iid } = ctx;
+  const at = M.nowIso();
+  const reviewPath = M.paths.file(pid, iid, 'review.json');
+  if (op === 'approve') {
+    const failing = ids.filter((id) => document.getElementById(`cand-${id}`)?.classList.contains('metre-bad'));
+    if (failing.length && !confirm(t('rev.metreConfirm', { ids: failing.join(', ') }))) return;
+    const sargaId = reviewForm()?.querySelector('select[name=sarga]')?.value;
+    await act(t('act.approve', { n: ids.length }), () => repo.commit(`studio: approve ${ids.join(', ')} from ${iid} into the kavya`, async (s) => {
+      const [kavya, review, cands] = await Promise.all([
+        s.json(M.paths.kavya(pid)), s.json(reviewPath, {}), s.json(M.paths.file(pid, iid, 'candidates.json')),
+      ]);
+      const chosen = cands.candidates.filter((c) => ids.includes(c.id));
+      const out = M.approve(kavya, review, { instance: iid, candidates: chosen, sargaId, by: me(), at });
+      return [{ path: M.paths.kavya(pid), json: out.kavya }, { path: reviewPath, json: out.review }];
+    }));
+  } else if (op === 'reject') {
+    await act(t('act.reject'), () => repo.commit(`studio: reject ${ids.join(', ')} in ${iid}`, async (s) =>
+      [{ path: reviewPath, json: M.reject(await s.json(reviewPath, {}), ids, { by: me(), at }) }]));
+  } else if (op === 'reset') {
+    await act(t('act.reset'), () => repo.commit(`studio: clear decision on ${ids.join(', ')} in ${iid}`, async (s) => {
+      const review = await s.json(reviewPath, {});
+      const approved = ids.filter((id) => review[id]?.state === 'approved');
+      if (approved.length) throw new Error(t('rev.inKavyaError', { ids: approved.join(', ') }));
+      return [{ path: reviewPath, json: M.resetReview(review, ids) }];
+    }));
+  }
 }
 
 const forms = {
@@ -611,7 +709,7 @@ const forms = {
     connect();
     try {
       snap = await repo.latest();
-      toast('Connected.', 'ok');
+      toast(t('settings.connected'), 'ok');
       location.hash = '#/';
       await render();
     } catch (e) {
@@ -622,10 +720,10 @@ const forms = {
   'new-project': async (form, data) => {
     const title = data.get('title').trim();
     const pid = (data.get('id').trim() || M.slugify(title) || `project-${M.randomTag(4)}`).replace(/[^a-z0-9-]/g, '-');
-    if (snap.has(M.paths.project(pid))) return toast(`A project with id "${pid}" already exists.`, 'error');
+    if (snap.has(M.paths.project(pid))) return toast(t('home.exists', { id: pid }), 'error');
     const skills = snap.dirs('skills').filter((n) => snap.has(`skills/${n}/SKILL.md`));
-    await act('Creating project', () => repo.commit(`studio: new project ${pid}`, (s) => {
-      if (s.has(M.paths.project(pid))) throw new Error(`Project "${pid}" already exists.`);
+    await act(t('act.createProject'), () => repo.commit(`studio: new project ${pid}`, (s) => {
+      if (s.has(M.paths.project(pid))) throw new Error(t('home.exists', { id: pid }));
       return [
         { path: M.paths.project(pid), json: { id: pid, title, description: data.get('description').trim(), created_at: M.nowIso(), default_skills: skills.filter((n) => n === 'chandas-check') } },
         { path: M.paths.kavya(pid), json: M.emptyKavya(title) },
@@ -648,42 +746,14 @@ const forms = {
       parent: parent ? { instance: parent, candidates: [] } : null,
     };
     const variants = Number(data.get('variants')) || 1;
-    await act('Sending to Claude', async () => {
+    await act(t('act.send'), async () => {
       const { sha, ids } = await createJobs(ctx.pid, base, variants);
       navigateAfter(ids.length === 1 ? link('p', ctx.pid, 'i', ids[0]) : link('p', ctx.pid, 'instances'));
       return sha;
     });
   },
 
-  async review(form, data, submitter) {
-    const op = submitter?.value;
-    const ids = selectedCandidates(form);
-    if (!ids.length) return toast('Select at least one candidate first.');
-    const { pid, iid } = ctx;
-    const at = M.nowIso();
-    const reviewPath = M.paths.file(pid, iid, 'review.json');
-    if (op === 'approve') {
-      const sargaId = data.get('sarga');
-      await act(`Approving ${ids.length} verse(s)`, () => repo.commit(`studio: approve ${ids.join(', ')} from ${iid} into the kavya`, async (s) => {
-        const [kavya, review, cands] = await Promise.all([
-          s.json(M.paths.kavya(pid)), s.json(reviewPath, {}), s.json(M.paths.file(pid, iid, 'candidates.json')),
-        ]);
-        const chosen = cands.candidates.filter((c) => ids.includes(c.id));
-        const out = M.approve(kavya, review, { instance: iid, candidates: chosen, sargaId, by: me(), at });
-        return [{ path: M.paths.kavya(pid), json: out.kavya }, { path: reviewPath, json: out.review }];
-      }));
-    } else if (op === 'reject') {
-      await act('Rejecting', () => repo.commit(`studio: reject ${ids.join(', ')} in ${iid}`, async (s) =>
-        [{ path: reviewPath, json: M.reject(await s.json(reviewPath, {}), ids, { by: me(), at }) }]));
-    } else if (op === 'reset') {
-      await act('Clearing decision', () => repo.commit(`studio: clear decision on ${ids.join(', ')} in ${iid}`, async (s) => {
-        const review = await s.json(reviewPath, {});
-        const approved = ids.filter((id) => review[id]?.state === 'approved');
-        if (approved.length) throw new Error(`Approved verses (${approved.join(', ')}) are in the kavya; use "Send back to staging" on the verse there.`);
-        return [{ path: reviewPath, json: M.resetReview(review, ids) }];
-      }));
-    }
-  },
+  review: (form, data, submitter) => decide(submitter?.value, selectedCandidates(form)),
 
   async revise(form, data) {
     const ids = data.get('ids').split(',').filter(Boolean);
@@ -701,7 +771,7 @@ const forms = {
       context: r.context || {},
       parent: { instance: ctx.iid, candidates: ids },
     };
-    await act('Sending revision to Claude', async () => {
+    await act(t('act.revise'), async () => {
       const { sha, ids: created } = await createJobs(ctx.pid, base, 1);
       navigateAfter(link('p', ctx.pid, 'i', created[0]));
       return sha;
@@ -711,17 +781,17 @@ const forms = {
   async upload(form) {
     const files = [...form.querySelector('input[type=file]').files];
     const tooBig = files.filter((f) => f.size > MAX_UPLOAD);
-    if (tooBig.length) return toast(`Too large for upload (limit 90 MB): ${tooBig.map((f) => f.name).join(', ')}`, 'error');
+    if (tooBig.length) return toast(t('src.tooBig', { names: tooBig.map((f) => f.name).join(', ') }), 'error');
     const changes = [];
     for (const f of files) {
       changes.push({ path: `${M.paths.sources(ctx.pid)}/${M.safeFileName(f.name)}`, base64: bytesToBase64(new Uint8Array(await f.arrayBuffer())) });
     }
-    await act(`Uploading ${files.length} file(s)`, () => repo.commit(`studio: add source ${files.map((f) => f.name).join(', ')}`, () => changes));
+    await act(t('act.upload', { n: files.length }), () => repo.commit(`studio: add source ${files.map((f) => f.name).join(', ')}`, () => changes));
   },
 
   async skills(form, data) {
     const chosen = data.getAll('skill');
-    await act('Saving skill defaults', () => repo.commit(`studio: default skills for ${ctx.pid}: ${chosen.join(', ') || 'none'}`, async (s) => {
+    await act(t('act.skills'), () => repo.commit(`studio: default skills for ${ctx.pid}: ${chosen.join(', ') || 'none'}`, async (s) => {
       const project = await s.json(M.paths.project(ctx.pid));
       return [{ path: M.paths.project(ctx.pid), json: { ...project, default_skills: chosen } }];
     }));
@@ -730,19 +800,19 @@ const forms = {
   async instructions(form, data) {
     const path = data.get('path');
     const text = data.get('text').replace(/\r\n/g, '\n');
-    await act('Saving instructions', () => repo.commit(`studio: update ${path}`, () => [{ path, text: text.endsWith('\n') ? text : text + '\n' }]));
+    await act(t('act.instructions'), () => repo.commit(`studio: update ${path}`, () => [{ path, text: text.endsWith('\n') ? text : text + '\n' }]));
   },
 
   async 'edit-verse'(form, data) {
     const id = data.get('verse');
     const text = data.get('text').replace(/\r\n/g, '\n').trim();
-    await act('Saving verse', () => repo.commit(`studio: edit verse ${id}`, async (s) =>
+    await act(t('act.saveVerse'), () => repo.commit(`studio: edit verse ${id}`, async (s) =>
       [{ path: M.paths.kavya(ctx.pid), json: M.editVerse(await s.json(M.paths.kavya(ctx.pid)), id, text, { by: me(), at: M.nowIso() }) }]));
   },
 
   async 'move-to-sarga'(form, data) {
     const id = data.get('verse');
-    await act('Moving verse', () => repo.commit(`studio: move verse ${id}`, async (s) =>
+    await act(t('act.move'), () => repo.commit(`studio: move verse ${id}`, async (s) =>
       [{ path: M.paths.kavya(ctx.pid), json: M.moveVerseToSarga(await s.json(M.paths.kavya(ctx.pid)), id, data.get('sarga')) }]));
   },
 
@@ -753,13 +823,15 @@ const forms = {
       type: 'ingest', title: `Transcribe ${path.split('/').pop()}${pages ? ` pp. ${pages}` : ''}`,
       source: path, pages, instructions: data.get('instructions').trim(), skills: [], context: {}, parent: null,
     };
-    await act('Sending to Claude', async () => {
+    await act(t('act.send'), async () => {
       const { sha, ids } = await createJobs(ctx.pid, base, 1);
       navigateAfter(link('p', ctx.pid, 'i', ids[0]));
       return sha;
     });
   },
 };
+
+const dialogButtons = (primary) => html`<div class="row dialog-actions"><button class="primary">${primary}</button><button type="button" data-action="close-dialog">${t('cancel')}</button></div>`;
 
 const actions = {
   forget() {
@@ -769,6 +841,7 @@ const actions = {
     render();
   },
   'close-dialog': () => closeDialog(),
+  'hide-menu': () => hideMenu(),
   'verse-menu': (el) => { const r = el.getBoundingClientRect(); showMenu(el.dataset.verse, r.left, r.bottom); },
   origin: (el) => { hideMenu(); showOrigin(el.dataset.verse); },
 
@@ -776,35 +849,35 @@ const actions = {
     hideMenu();
     const kavya = await snap.json(M.paths.kavya(ctx.pid));
     const f = M.findVerse(kavya, el.dataset.verse);
-    openDialog(html`<h2>Edit verse ${f.sargaIndex + 1}.${f.verseIndex + 1}</h2>
+    openDialog(html`<h2>${t('edit.title', { n: `${f.sargaIndex + 1}.${f.verseIndex + 1}` })}</h2>
       <form data-form="edit-verse" class="stack"><input type="hidden" name="verse" value="${f.verse.id}">
         <textarea name="text" rows="5" class="dev">${f.verse.text}</textarea>
-        <p class="muted">The previous text is kept in the verse's history.</p>
-        <div class="row"><button class="primary">Save</button><button type="button" data-action="close-dialog">Cancel</button></div></form>`);
+        <p class="muted">${t('edit.keep')}</p>
+        ${dialogButtons(t('save'))}</form>`);
   },
 
   'move-verse': async (el) => {
     hideMenu();
     const id = el.dataset.verse;
     const delta = Number(el.dataset.delta);
-    await act('Moving verse', () => repo.commit(`studio: move verse ${id} ${delta < 0 ? 'up' : 'down'}`, async (s) =>
+    await act(t('act.move'), () => repo.commit(`studio: move verse ${id} ${delta < 0 ? 'up' : 'down'}`, async (s) =>
       [{ path: M.paths.kavya(ctx.pid), json: M.moveVerse(await s.json(M.paths.kavya(ctx.pid)), id, delta) }]));
   },
 
   async 'move-to-sarga'(el) {
     hideMenu();
     const kavya = await snap.json(M.paths.kavya(ctx.pid));
-    openDialog(html`<h2>Move verse to sarga</h2>
+    openDialog(html`<h2>${t('move.title')}</h2>
       <form data-form="move-to-sarga" class="stack"><input type="hidden" name="verse" value="${el.dataset.verse}">
         <select name="sarga">${kavya.sargas.map((s) => html`<option value="${s.id}">${s.title}</option>`)}</select>
-        <div class="row"><button class="primary">Move (to the end)</button><button type="button" data-action="close-dialog">Cancel</button></div></form>`);
+        ${dialogButtons(t('move.go'))}</form>`);
   },
 
   async unapprove(el) {
     hideMenu();
     const id = el.dataset.verse;
-    if (!confirm('Remove this verse from the mahākāvya? Its candidate goes back to "pending" in its instance. (You can Undo this in History.)')) return;
-    await act('Sending verse back to staging', () => repo.commit(`studio: send verse ${id} back to staging`, async (s) => {
+    if (!confirm(t('unapprove.confirm'))) return;
+    await act(t('act.unapprove'), () => repo.commit(`studio: send verse ${id} back to staging`, async (s) => {
       const { kavya, verse } = M.removeVerse(await s.json(M.paths.kavya(ctx.pid)), id);
       const changes = [{ path: M.paths.kavya(ctx.pid), json: kavya }];
       const o = verse.origin;
@@ -817,40 +890,50 @@ const actions = {
   },
 
   async 'add-sarga'() {
-    const title = prompt('Title of the new sarga (e.g. द्वितीयः सर्गः):');
+    const title = prompt(t('kavya.newSargaPrompt'));
     if (!title?.trim()) return;
-    await act('Adding sarga', () => repo.commit(`studio: add sarga "${title.trim()}"`, async (s) =>
+    await act(t('act.addSarga'), () => repo.commit(`studio: add sarga "${title.trim()}"`, async (s) =>
       [{ path: M.paths.kavya(ctx.pid), json: M.addSarga(await s.json(M.paths.kavya(ctx.pid)), title.trim()) }]));
   },
 
   async 'rename-sarga'(el) {
     const kavya = await snap.json(M.paths.kavya(ctx.pid));
     const s0 = kavya.sargas.find((s) => s.id === el.dataset.sarga);
-    const title = prompt('New title for this sarga:', s0?.title || '');
+    const title = prompt(t('kavya.renamePrompt'), s0?.title || '');
     if (!title?.trim()) return;
-    await act('Renaming sarga', () => repo.commit(`studio: rename sarga to "${title.trim()}"`, async (s) =>
+    await act(t('act.renameSarga'), () => repo.commit(`studio: rename sarga to "${title.trim()}"`, async (s) =>
       [{ path: M.paths.kavya(ctx.pid), json: M.renameSarga(await s.json(M.paths.kavya(ctx.pid)), el.dataset.sarga, title.trim()) }]));
   },
 
   'select-all': () => {
     document.querySelectorAll('.candidate.pending input[name=cand]').forEach((i) => { i.checked = true; });
+    reviewForm().dataset.dirty = '1';
+    updateBulkBar();
   },
 
-  async 'revise-dialog'() {
-    const ids = selectedCandidates($('form[data-form=review]'));
-    if (!ids.length) return toast('Select the candidates to revise first.');
+  'clear-selection': () => {
+    document.querySelectorAll('input[name=cand]').forEach((i) => { i.checked = false; });
+    delete reviewForm().dataset.dirty;
+    updateBulkBar();
+  },
+
+  decide: (el) => decide(el.dataset.op, [el.dataset.cand]),
+
+  async 'revise-dialog'(el) {
+    const ids = el.dataset.cand ? [el.dataset.cand] : selectedCandidates();
+    if (!ids.length) return toast(t('rev.needSelect'));
     const inst = await loadInstance(ctx.pid, ctx.iid);
-    openDialog(html`<h2>Revise ${ids.join(', ')}</h2>
+    openDialog(html`<h2>${t('revise.title', { ids: ids.join(', ') })}</h2>
       <form data-form="revise" class="stack"><input type="hidden" name="ids" value="${ids.join(',')}">
-        <label>What should change?<textarea name="feedback" rows="5" required class="dev" placeholder="e.g. the second half is weak; use a richer upamā; keep the metre"></textarea></label>
-        <label>Metre${metreOptions(inst.request.chandas || '')}</label>
-        <div class="row"><button class="primary">Send to Claude</button><button type="button" data-action="close-dialog">Cancel</button></div></form>`);
+        <label>${t('revise.what')}<textarea name="feedback" rows="5" required class="dev" placeholder="${t('revise.placeholder')}"></textarea></label>
+        <label>${t('f.metre')}${metreOptions(inst.request.chandas || '')}</label>
+        ${dialogButtons(t('gen.send'))}</form>`);
   },
 
   async ring(el) {
     const iid = el.dataset.iid;
     const r = (await loadInstance(ctx.pid, iid)).request;
-    await act('Asking Claude again', async () => {
+    await act(t('act.ring'), async () => {
       const sha = await repo.commit(`studio: re-queue ${iid}`, () => [
         { path: M.paths.file(ctx.pid, iid, 'status.json'), json: { state: 'queued', updated_at: M.nowIso(), message: 're-queued' } }]);
       await ringDoorbell(ctx.pid, r);
@@ -859,23 +942,23 @@ const actions = {
   },
 
   ingest(el) {
-    openDialog(html`<h2>Transcribe with Claude</h2>
-      <p>${el.dataset.path}</p>
+    openDialog(html`<h2>${t('ingest.title')}</h2>
+      <p class="path">${el.dataset.path}</p>
       <form data-form="ingest" class="stack"><input type="hidden" name="path" value="${el.dataset.path}">
-        <label>Pages <small>(e.g. 1-20; large books work best in chunks of 20-40 pages)</small><input name="pages" placeholder="all"></label>
-        <label>Notes for Claude<textarea name="instructions" rows="2" placeholder="e.g. skip the Hindi commentary"></textarea></label>
-        <div class="row"><button class="primary">Send to Claude</button><button type="button" data-action="close-dialog">Cancel</button></div></form>`);
+        <label>${t('ingest.pages')} <small>${t('ingest.pagesHint')}</small><input name="pages" placeholder="${t('ingest.all')}"></label>
+        <label>${t('ingest.notes')}<textarea name="instructions" rows="2" placeholder="${t('ingest.notesPlaceholder')}"></textarea></label>
+        ${dialogButtons(t('gen.send'))}</form>`);
   },
 
   async undo(el) {
     const sha = el.dataset.sha;
-    if (!confirm('Undo this step? The files it changed go back to how they were before it.')) return;
-    await act('Undoing', async () => {
+    if (!confirm(t('hist.confirm'))) return;
+    await act(t('act.undo'), async () => {
       try {
         return await repo.revert(sha);
       } catch (e) {
         if (!(e instanceof ConflictError)) throw e;
-        if (!confirm(`These files were changed again after that step:\n\n${e.paths.join('\n')}\n\nUndo anyway? The later changes to these files will be lost too.`)) throw new Error('Undo cancelled.');
+        if (!confirm(t('hist.conflict', { paths: e.paths.join('\n') }))) throw new Error(t('hist.cancelled'));
         return repo.revert(sha, { force: true });
       }
     });
@@ -885,7 +968,9 @@ const actions = {
 // ---------------------------------------------------------------- events
 document.addEventListener('click', (e) => {
   const menu = $('#menu');
-  if (!menu.hidden && !menu.contains(e.target)) hideMenu();
+  if (!menu.hidden && !menu.contains(e.target) && !e.target.closest('[data-action=verse-menu]')) hideMenu();
+  const verseLink = e.target.closest('[data-verse-link]');
+  if (verseLink) sessionStorage.setItem('sutra-studio-scroll-verse', verseLink.dataset.verseLink);
   const el = e.target.closest('[data-action]');
   if (!el || !actions[el.dataset.action]) return;
   if (el.tagName !== 'A') e.preventDefault();
@@ -912,8 +997,24 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('input', (e) => { const f = e.target.closest('form'); if (f) f.dataset.dirty = '1'; });
+document.addEventListener('change', (e) => { if (e.target.name === 'cand') updateBulkBar(); });
+
+$('#lang-toggle').addEventListener('click', (e) => {
+  setLang(e.currentTarget.dataset.lang);
+  render();
+});
 
 window.addEventListener('hashchange', render);
+
+// After "View in mahākāvya", scroll to and highlight the verse.
+new MutationObserver(() => {
+  const id = sessionStorage.getItem('sutra-studio-scroll-verse');
+  const el = id && document.getElementById(`verse-${id}`);
+  if (!el) return;
+  sessionStorage.removeItem('sutra-studio-scroll-verse');
+  el.scrollIntoView({ block: 'center' });
+  el.classList.add('flash');
+}).observe($('#app'), { childList: true });
 
 $('#banner-refresh').addEventListener('click', async () => { snap = await repo.latest(); render(); });
 
@@ -925,12 +1026,12 @@ setInterval(async () => {
   if (!repo || !snap || document.hidden || busy) return;
   try {
     const sha = await repo.headSha();
-    if (sha === snap.sha) { $('#sync').textContent = `Synced ${new Date().toLocaleTimeString()}`; return; }
+    if (sha === snap.sha) { synced(); return; }
     issuesCache = null;
     if (isEditing()) { $('#banner').hidden = false; return; }
     snap = await repo.snapshot(sha);
     await render();
-  } catch { $('#sync').textContent = 'Offline?'; }
+  } catch { $('#sync').textContent = t('sync.offline'); }
 }, POLL_MS);
 
 render();
