@@ -52,10 +52,83 @@ export function findVerse(kavya, verseId) {
   return null;
 }
 
-/** Verse number label like "2.14" (sarga.verse, both 1-based). */
-export function verseNumber(kavya, verseId) {
-  const f = findVerse(kavya, verseId);
-  return f ? `${f.sargaIndex + 1}.${f.verseIndex + 1}` : '';
+// A sarga's `verses` list also holds section and subsection headings, placed before the verses
+// they head: { id: "h-…", kind: "section" | "subsection", title }. A heading's group runs until the
+// next heading of the same or a higher level.
+export const HEADING_KINDS = ['section', 'subsection'];
+export const isHeading = (item) => HEADING_KINDS.includes(item?.kind);
+const level = (item) => (item.kind === 'section' ? 1 : item.kind === 'subsection' ? 2 : 3);
+
+export function newHeadingId(rnd = Math.random) {
+  return `h-${randomTag(6, rnd)}`;
+}
+
+/** Number of verses (headings excluded) in the whole kavya. */
+export function verseCount(kavya) {
+  return kavya.sargas.reduce((n, s) => n + s.verses.filter((x) => !isHeading(x)).length, 0);
+}
+
+/**
+ * Numbers for every item of one sarga (sargaIndex is 0-based), as a Map id → label.
+ * Sections are "c.s", subsections "c.s.ss", verses "c.v", "c.s.v" or "c.s.ss.v";
+ * the verse count restarts under each heading. A subsection before any section gets s = 0.
+ */
+export function numberSarga(sarga, sargaIndex) {
+  const out = new Map();
+  const c = sargaIndex + 1;
+  let sec = 0;
+  let sub = 0;
+  let v = 0;
+  for (const item of sarga.verses) {
+    if (item.kind === 'section') { sec++; sub = 0; v = 0; out.set(item.id, `${c}.${sec}`); }
+    else if (item.kind === 'subsection') { sub++; v = 0; out.set(item.id, `${c}.${sec}.${sub}`); }
+    else {
+      v++;
+      out.set(item.id, sub ? `${c}.${sec}.${sub}.${v}` : sec ? `${c}.${sec}.${v}` : `${c}.${v}`);
+    }
+  }
+  return out;
+}
+
+/** Number label of a verse or heading, like "2.14" or "1.3.2.5". */
+export function verseNumber(kavya, itemId) {
+  const f = findVerse(kavya, itemId);
+  return f ? numberSarga(f.sarga, f.sargaIndex).get(itemId) : '';
+}
+
+/** Where to insert into a sarga so the item lands at the end of a heading's group (or of the sarga). */
+function endOfGroup(sarga, headingId) {
+  if (!headingId) return sarga.verses.length;
+  const i = sarga.verses.findIndex((x) => x.id === headingId);
+  if (i < 0 || !isHeading(sarga.verses[i])) throw new Error('That section no longer exists; choose another place.');
+  const lv = level(sarga.verses[i]);
+  let j = i + 1;
+  while (j < sarga.verses.length && !(isHeading(sarga.verses[j]) && level(sarga.verses[j]) <= lv)) j++;
+  return j;
+}
+
+/** Add a section or subsection heading: before `beforeId` if given, otherwise at the end of the sarga. */
+export function addHeading(kavya, sargaId, { kind, title, beforeId = null, makeId = newHeadingId }) {
+  if (!HEADING_KINDS.includes(kind)) throw new Error(`Unknown heading kind: ${kind}`);
+  const k = clone(kavya);
+  const sarga = k.sargas.find((s) => s.id === sargaId);
+  if (!sarga) throw new Error('Sarga not found');
+  let at = sarga.verses.length;
+  if (beforeId) {
+    at = sarga.verses.findIndex((x) => x.id === beforeId);
+    if (at < 0) throw new Error('Verse not found (it may have been moved by someone else).');
+  }
+  const heading = { id: makeId(), kind, title };
+  sarga.verses.splice(at, 0, heading);
+  return { kavya: k, heading };
+}
+
+export function renameHeading(kavya, headingId, title) {
+  const k = clone(kavya);
+  const f = findVerse(k, headingId);
+  if (!f || !isHeading(f.verse)) throw new Error('Heading not found');
+  f.verse.title = title;
+  return k;
 }
 
 export function addSarga(kavya, title) {
@@ -73,15 +146,16 @@ export function renameSarga(kavya, sargaId, title) {
 }
 
 /**
- * Approve candidates into a sarga (appended, or inserted after `afterVerseId`).
+ * Approve candidates into a sarga: appended at the end of the sarga, at the end of the section or
+ * subsection `headingId`, or inserted after `afterVerseId`.
  * Returns new {kavya, review}. Already-approved candidates are skipped.
  */
-export function approve(kavya, review, { instance, candidates, sargaId, afterVerseId = null, by, at, makeId = newVerseId }) {
+export function approve(kavya, review, { instance, candidates, sargaId, headingId = null, afterVerseId = null, by, at, makeId = newVerseId }) {
   const k = clone(kavya);
   const r = clone(review || {});
   const sarga = k.sargas.find((s) => s.id === sargaId);
   if (!sarga) throw new Error('Choose a sarga to add the verses to.');
-  let insertAt = afterVerseId ? sarga.verses.findIndex((v) => v.id === afterVerseId) + 1 : sarga.verses.length;
+  let insertAt = afterVerseId ? sarga.verses.findIndex((v) => v.id === afterVerseId) + 1 : endOfGroup(sarga, headingId);
   if (insertAt <= 0 && afterVerseId) insertAt = sarga.verses.length;
   const added = [];
   for (const c of candidates) {
@@ -113,7 +187,10 @@ export function resetReview(review, candidateIds) {
   return r;
 }
 
-/** Remove a verse from the kavya; returns {kavya, verse} so the caller can reset its review entry. */
+/**
+ * Remove a verse or heading from the kavya; returns {kavya, verse} so the caller can reset the
+ * verse's review entry. Removing a heading keeps its verses (they join the group before it).
+ */
 export function removeVerse(kavya, verseId) {
   const k = clone(kavya);
   const f = findVerse(k, verseId);
@@ -122,7 +199,10 @@ export function removeVerse(kavya, verseId) {
   return { kavya: k, verse: f.verse };
 }
 
-/** Move a verse up (-1) or down (+1); crosses into the neighbouring sarga at the edges. */
+/**
+ * Move a verse or heading up (-1) or down (+1) past one item; crosses into the neighbouring sarga
+ * at the edges. Moving a verse past a heading moves it into the neighbouring section.
+ */
 export function moveVerse(kavya, verseId, delta) {
   const k = clone(kavya);
   const f = findVerse(k, verseId);
@@ -142,13 +222,14 @@ export function moveVerse(kavya, verseId, delta) {
   return k;
 }
 
-export function moveVerseToSarga(kavya, verseId, sargaId) {
+/** Move a verse to the end of a sarga, or to the end of one of its sections (`headingId`). */
+export function moveVerseToSarga(kavya, verseId, sargaId, headingId = null) {
   const k = clone(kavya);
   const f = findVerse(k, verseId);
   const target = k.sargas.find((s) => s.id === sargaId);
   if (!f || !target) throw new Error('Verse or sarga not found.');
   f.sarga.verses.splice(f.verseIndex, 1);
-  target.verses.push(f.verse);
+  target.verses.splice(endOfGroup(target, headingId), 0, f.verse);
   return k;
 }
 

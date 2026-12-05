@@ -108,14 +108,31 @@ summary { cursor: pointer; }
 .sarga { margin-bottom: 2rem; }
 .sarga h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3rem; }
 .verse {
-  display: grid; grid-template-columns: 3.2rem 1fr auto; gap: 0.75rem; align-items: start;
+  display: grid; grid-template-columns: 4.6rem 1fr auto; gap: 0.75rem; align-items: start;
   padding: 0.75rem 0.5rem; border-radius: 6px; cursor: context-menu; -webkit-touch-callout: none;
 }
 .verse:hover, .verse:focus { background: #f4ede0; outline: none; }
 .verse.flash { animation: flash 2s ease-out; }
 @keyframes flash { from { background: #f3d9b8; } to { background: transparent; } }
-.verse .num { color: var(--muted); font-size: 0.85rem; padding-top: 0.3rem; text-align: right; }
+.verse .num { color: var(--muted); font-size: 0.85rem; padding-top: 0.3rem; text-align: right; white-space: nowrap; }
 .verse .more { font-size: 1.3rem; line-height: 1; padding: 0.2rem 0.4rem; }
+/* Section and subsection headings inside a chapter */
+.heading {
+  display: grid; grid-template-columns: 4.6rem 1fr auto; gap: 0.75rem; align-items: baseline;
+  padding: 0.5rem 0.5rem 0.2rem; margin-top: 0.6rem; border-radius: 6px; cursor: context-menu; -webkit-touch-callout: none;
+}
+.heading:hover, .heading:focus { background: #f4ede0; outline: none; }
+.heading h3, .heading h4 { margin: 0; color: var(--accent); }
+.heading h3 { font-size: 1.15rem; }
+.heading h4 { font-size: 1.02rem; }
+.heading.section { border-top: 1px solid var(--line); padding-top: 0.75rem; }
+.heading.subsection { padding-left: 1rem; }
+.heading .num { color: var(--accent); font-size: 0.85rem; text-align: right; font-weight: 600; white-space: nowrap; }
+.heading .more { font-size: 1.3rem; line-height: 1; padding: 0.2rem 0.4rem; }
+.heading.flash { animation: flash 2s ease-out; }
+.sarga-tools { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.75rem; }
+.sarga-tools button { font-size: 0.85rem; color: var(--muted); }
+
 .text { white-space: pre-line; font-size: 1.2rem; line-height: 1.8; overflow-wrap: anywhere; }
 .text.small { font-size: 1rem; }
 
@@ -221,7 +238,10 @@ dialog .path { overflow-wrap: anywhere; }
   .review-head label.target select { width: 100%; }
   .row > button, .row > .button { flex: 1 1 auto; }
 
-  .verse { grid-template-columns: 2.2rem 1fr auto; gap: 0.4rem; padding: 0.6rem 0.25rem; }
+  .verse { grid-template-columns: 3.3rem 1fr auto; gap: 0.4rem; padding: 0.6rem 0.25rem; }
+  .verse .num, .heading .num { font-size: 0.72rem; }
+  .heading { grid-template-columns: 3.3rem 1fr auto; gap: 0.4rem; padding-left: 0.25rem; padding-right: 0.25rem; }
+  .heading.subsection { padding-left: 0.6rem; }
   .text { font-size: 1.12rem; line-height: 1.75; }
 
   dl.meta { grid-template-columns: 1fr; gap: 0; }

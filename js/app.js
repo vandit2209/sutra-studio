@@ -251,7 +251,7 @@ async function viewHome() {
   const cards = await Promise.all(pids.map(async (pid) => {
     const { project, kavya } = await loadProject(pid);
     const instances = await loadInstances(pid);
-    const verses = kavya.sargas.reduce((n, s) => n + s.verses.length, 0);
+    const verses = M.verseCount(kavya);
     const active = instances.filter((i) => i.state === 'queued' || i.state === 'running').length;
     const toReview = instances.filter((i) => i.state === 'done' && M.reviewCounts(i.candidates, i.review).pending > 0).length;
     return html`<a class="card" href="${link('p', pid)}">
@@ -302,16 +302,31 @@ async function viewProject() {
   return html`${projectHeader({ ...project, id: ctx.pid }, ctx.tab)}${await body()}`;
 }
 
+function headingRow(h, num) {
+  const more = html`<button class="icon more" title="${t('kavya.options')}" aria-label="${t('kavya.options')}" data-action="heading-menu" data-heading="${h.id}">⋯</button>`;
+  const title = h.kind === 'section' ? html`<h3 class="dev">${h.title}</h3>` : html`<h4 class="dev">${h.title}</h4>`;
+  return html`<div class="heading ${h.kind}" id="verse-${h.id}" tabindex="0" data-heading="${h.id}">
+    <div class="num">${num}</div>${title}${more}</div>`;
+}
+
 function tabKavya(kavya) {
-  const sargas = kavya.sargas.map((s, si) => html`<section class="sarga">
+  const sargas = kavya.sargas.map((s, si) => {
+    const nums = M.numberSarga(s, si);
+    const hasVerses = s.verses.some((v) => !M.isHeading(v));
+    return html`<section class="sarga">
     <h2 class="dev">${s.title} <button class="icon" title="${t('kavya.rename')}" aria-label="${t('kavya.rename')}" data-action="rename-sarga" data-sarga="${s.id}">✎</button></h2>
-    ${s.verses.length ? s.verses.map((v, vi) => html`<article class="verse" id="verse-${v.id}" tabindex="0" data-verse="${v.id}">
-        <div class="num">${si + 1}.${vi + 1}</div>
+    ${s.verses.map((v) => (M.isHeading(v) ? headingRow(v, nums.get(v.id)) : html`<article class="verse" id="verse-${v.id}" tabindex="0" data-verse="${v.id}">
+        <div class="num">${nums.get(v.id)}</div>
         <div class="text dev">${v.text}</div>
         <button class="icon more" title="${t('kavya.options')}" aria-label="${t('kavya.options')}" data-action="verse-menu" data-verse="${v.id}">⋯</button>
-      </article>`)
-    : html`<p class="muted">${t('kavya.empty')}</p>`}
-  </section>`);
+      </article>`))}
+    ${hasVerses ? '' : html`<p class="muted">${t('kavya.empty')}</p>`}
+    <p class="sarga-tools">
+      <button data-action="add-heading" data-kind="section" data-sarga="${s.id}">${t('kavya.addSection')}</button>
+      <button data-action="add-heading" data-kind="subsection" data-sarga="${s.id}">${t('kavya.addSubsection')}</button>
+    </p>
+  </section>`;
+  });
   return html`<p class="muted hint">${t('kavya.hint')}</p>
     ${sargas}
     <p><button data-action="add-sarga">${t('kavya.addSarga')}</button></p>`;
@@ -322,13 +337,36 @@ function metreOptions(selected = '') {
     <input name="chandas" list="metres" value="${selected}" placeholder="${t('gen.metreAny')}" autocapitalize="off">`;
 }
 
+/** Options for "where do the verses go": each chapter, then its sections and subsections. */
+function targetOptions(kavya, selected) {
+  return kavya.sargas.map((s, si) => {
+    const nums = M.numberSarga(s, si);
+    return html`<option value="${s.id}" ${selected === s.id ? 'selected' : ''}>${si + 1}. ${s.title}</option>
+      ${s.verses.filter(M.isHeading).map((h) => {
+        const value = `${s.id}|${h.id}`;
+        const indent = h.kind === 'subsection' ? '\u00a0'.repeat(8) : '\u00a0'.repeat(4);
+        return html`<option value="${value}" ${selected === value ? 'selected' : ''}>${indent}${nums.get(h.id)} ${h.title}</option>`;
+      })}`;
+  });
+}
+const parseTarget = (value = '') => {
+  const [sargaId, headingId] = value.split('|');
+  return { sargaId, headingId: headingId || null };
+};
+/** The chooser value for a request's context, if that place still exists; else the last chapter. */
+function contextTarget(kavya, context) {
+  const sarga = kavya.sargas.find((s) => s.id === context?.sarga);
+  if (!sarga) return kavya.sargas[kavya.sargas.length - 1]?.id;
+  return context.section && sarga.verses.some((h) => h.id === context.section && M.isHeading(h)) ? `${sarga.id}|${context.section}` : sarga.id;
+}
+
 async function tabGenerate(project, kavya) {
   const skills = await loadSkills();
   const parentId = ctx.query.get('parent');
   const parent = parentId ? await loadInstance(ctx.pid, parentId) : null;
   const pr = parent?.request || {};
   const enabled = new Set(parent ? pr.skills || [] : project.default_skills || []);
-  const sargaSel = pr.context?.sarga || kavya.sargas[kavya.sargas.length - 1]?.id;
+  const targetSel = contextTarget(kavya, pr.context);
   const parentLink = html`<a href="${link('p', ctx.pid, 'i', parentId || '')}">${pr.title || parentId}</a>`;
   return html`<section class="panel narrow">
     <h2>${t('gen.title')}</h2>
@@ -343,7 +381,7 @@ async function tabGenerate(project, kavya) {
       </div>
       <label>${t('gen.directions')}<textarea name="instructions" rows="3">${pr.instructions || ''}</textarea></label>
       <div class="grid2">
-        <label>${t('gen.sarga')}<select name="sarga">${kavya.sargas.map((s) => html`<option value="${s.id}" ${s.id === sargaSel ? 'selected' : ''}>${s.title}</option>`)}</select></label>
+        <label>${t('gen.sarga')}<select name="target">${targetOptions(kavya, targetSel)}</select></label>
         <label>${t('gen.variants')} <small>${t('gen.variantsHint')}</small>
           <select name="variants"><option>1</option><option>2</option><option>3</option></select></label>
       </div>
@@ -428,8 +466,7 @@ async function viewInstance() {
   const siblings = r.group ? all.filter((i) => i.request.group === r.group && i.iid !== ctx.iid) : [];
   const focus = ctx.query.get('c');
   const cands = candidates?.candidates || [];
-  const lastSarga = kavya.sargas[kavya.sargas.length - 1]?.id;
-  const targetSarga = r.context?.sarga && kavya.sargas.some((s) => s.id === r.context.sarga) ? r.context.sarga : lastSarga;
+  const target = contextTarget(kavya, r.context);
   const parentLink = r.parent ? html`<a href="${link('p', ctx.pid, 'i', r.parent.instance)}">${r.parent.instance}</a>` : '';
 
   const meta = html`<dl class="meta">
@@ -487,7 +524,7 @@ async function viewInstance() {
     ${candidates?.summary ? html`<p class="summary">${candidates.summary}</p>` : ''}
     ${cands.length ? html`<form data-form="review" class="review">
         <div class="review-head">
-          <label class="target">${t('rev.target')} <select name="sarga">${kavya.sargas.map((s) => html`<option value="${s.id}" ${s.id === targetSarga ? 'selected' : ''}>${s.title}</option>`)}</select></label>
+          <label class="target">${t('rev.target')} <select name="target">${targetOptions(kavya, target)}</select></label>
           <span class="muted small">${countsText(counts)}</span>
           ${counts.pending ? html`<button type="button" data-action="select-all">${t('rev.selectAll')}</button>` : ''}
         </div>
@@ -573,16 +610,25 @@ async function tabHistory() {
 }
 
 // ---------------------------------------------------------------- verse context menu and origin
-function showMenu(verseId, x, y) {
+const verseMenu = (id) => html`
+    <button data-action="origin" data-verse="${id}">${t('menu.origin')}</button>
+    <button data-action="edit-verse" data-verse="${id}">${t('menu.edit')}</button>
+    <button data-action="move-verse" data-verse="${id}" data-delta="-1">${t('menu.up')}</button>
+    <button data-action="move-verse" data-verse="${id}" data-delta="1">${t('menu.down')}</button>
+    <button data-action="move-to-sarga" data-verse="${id}">${t('menu.toSarga')}</button>
+    <button data-action="add-heading" data-kind="section" data-before="${id}">${t('menu.sectionHere')}</button>
+    <button data-action="add-heading" data-kind="subsection" data-before="${id}">${t('menu.subsectionHere')}</button>
+    <button data-action="unapprove" data-verse="${id}" class="danger">${t('menu.unapprove')}</button>`;
+const headingMenu = (id) => html`
+    <button data-action="rename-heading" data-heading="${id}">${t('menu.renameHeading')}</button>
+    <button data-action="move-verse" data-verse="${id}" data-delta="-1">${t('menu.up')}</button>
+    <button data-action="move-verse" data-verse="${id}" data-delta="1">${t('menu.down')}</button>
+    <button data-action="delete-heading" data-heading="${id}" class="danger">${t('menu.deleteHeading')}</button>`;
+
+function showMenu(items, x, y) {
   const menu = $('#menu');
   const sheet = window.matchMedia(SMALL_SCREEN).matches;
-  menu.innerHTML = fmt(html`
-    <button data-action="origin" data-verse="${verseId}">${t('menu.origin')}</button>
-    <button data-action="edit-verse" data-verse="${verseId}">${t('menu.edit')}</button>
-    <button data-action="move-verse" data-verse="${verseId}" data-delta="-1">${t('menu.up')}</button>
-    <button data-action="move-verse" data-verse="${verseId}" data-delta="1">${t('menu.down')}</button>
-    <button data-action="move-to-sarga" data-verse="${verseId}">${t('menu.toSarga')}</button>
-    <button data-action="unapprove" data-verse="${verseId}" class="danger">${t('menu.unapprove')}</button>
+  menu.innerHTML = fmt(html`${items}
     ${sheet ? html`<button data-action="hide-menu" class="sheet-cancel">${t('cancel')}</button>` : ''}`);
   menu.classList.toggle('sheet', sheet);
   menu.hidden = false;
@@ -607,7 +653,7 @@ async function showOrigin(verseId) {
     ? await loadInstance(ctx.pid, o.instance) : null;
   const cand = inst?.candidates?.candidates?.find((c) => c.id === o.candidate);
   const parent = inst?.request.parent?.instance;
-  openDialog(html`<h2>${t('origin.title', { n: `${f.sargaIndex + 1}.${f.verseIndex + 1}` })}</h2>
+  openDialog(html`<h2>${t('origin.title', { n: M.verseNumber(kavya, verseId) })}</h2>
     ${inst ? html`<dl class="meta">
         <dt>${t('origin.instance')}</dt><dd class="dev">${inst.request.title || o.instance} <small class="muted">(${typeName(inst.request.type)})</small></dd>
         ${inst.request.brief ? html`<dt>${t('f.subject')}</dt><dd class="dev">${inst.request.brief}</dd>` : ''}
@@ -680,13 +726,13 @@ async function decide(op, ids) {
   if (op === 'approve') {
     const failing = ids.filter((id) => document.getElementById(`cand-${id}`)?.classList.contains('metre-bad'));
     if (failing.length && !confirm(t('rev.metreConfirm', { ids: failing.join(', ') }))) return;
-    const sargaId = reviewForm()?.querySelector('select[name=sarga]')?.value;
+    const { sargaId, headingId } = parseTarget(reviewForm()?.querySelector('select[name=target]')?.value);
     await act(t('act.approve', { n: ids.length }), () => repo.commit(`studio: approve ${ids.join(', ')} from ${iid} into the kavya`, async (s) => {
       const [kavya, review, cands] = await Promise.all([
         s.json(M.paths.kavya(pid)), s.json(reviewPath, {}), s.json(M.paths.file(pid, iid, 'candidates.json')),
       ]);
       const chosen = cands.candidates.filter((c) => ids.includes(c.id));
-      const out = M.approve(kavya, review, { instance: iid, candidates: chosen, sargaId, by: me(), at });
+      const out = M.approve(kavya, review, { instance: iid, candidates: chosen, sargaId, headingId, by: me(), at });
       return [{ path: M.paths.kavya(pid), json: out.kavya }, { path: reviewPath, json: out.review }];
     }));
   } else if (op === 'reject') {
@@ -734,6 +780,7 @@ const forms = {
 
   async generate(form, data) {
     const parent = data.get('parent');
+    const target = parseTarget(data.get('target'));
     const base = {
       type: 'compose',
       title: data.get('title').trim(),
@@ -742,7 +789,7 @@ const forms = {
       count: Number(data.get('count')) || 1,
       instructions: data.get('instructions').trim(),
       skills: data.getAll('skill'),
-      context: { sarga: data.get('sarga'), include_kavya: data.get('include_kavya') === 'on' },
+      context: { sarga: target.sargaId, section: target.headingId, include_kavya: data.get('include_kavya') === 'on' },
       parent: parent ? { instance: parent, candidates: [] } : null,
     };
     const variants = Number(data.get('variants')) || 1;
@@ -812,8 +859,9 @@ const forms = {
 
   async 'move-to-sarga'(form, data) {
     const id = data.get('verse');
+    const { sargaId, headingId } = parseTarget(data.get('target'));
     await act(t('act.move'), () => repo.commit(`studio: move verse ${id}`, async (s) =>
-      [{ path: M.paths.kavya(ctx.pid), json: M.moveVerseToSarga(await s.json(M.paths.kavya(ctx.pid)), id, data.get('sarga')) }]));
+      [{ path: M.paths.kavya(ctx.pid), json: M.moveVerseToSarga(await s.json(M.paths.kavya(ctx.pid)), id, sargaId, headingId) }]));
   },
 
   async ingest(form, data) {
@@ -842,14 +890,46 @@ const actions = {
   },
   'close-dialog': () => closeDialog(),
   'hide-menu': () => hideMenu(),
-  'verse-menu': (el) => { const r = el.getBoundingClientRect(); showMenu(el.dataset.verse, r.left, r.bottom); },
+  'verse-menu': (el) => { const r = el.getBoundingClientRect(); showMenu(verseMenu(el.dataset.verse), r.left, r.bottom); },
+  'heading-menu': (el) => { const r = el.getBoundingClientRect(); showMenu(headingMenu(el.dataset.heading), r.left, r.bottom); },
+
+  async 'add-heading'(el) {
+    hideMenu();
+    const { kind, before, sarga } = el.dataset;
+    const title = prompt(t(kind === 'section' ? 'kavya.sectionPrompt' : 'kavya.subsectionPrompt'));
+    if (!title?.trim()) return;
+    await act(t('act.addHeading'), () => repo.commit(`studio: add ${kind} "${title.trim()}"`, async (s) => {
+      const kavya = await s.json(M.paths.kavya(ctx.pid));
+      const sargaId = sarga || M.findVerse(kavya, before)?.sarga.id;
+      return [{ path: M.paths.kavya(ctx.pid), json: M.addHeading(kavya, sargaId, { kind, title: title.trim(), beforeId: before || null }).kavya }];
+    }));
+  },
+
+  async 'rename-heading'(el) {
+    hideMenu();
+    const id = el.dataset.heading;
+    const f = M.findVerse(await snap.json(M.paths.kavya(ctx.pid)), id);
+    const title = prompt(t('kavya.headingRenamePrompt'), f?.verse.title || '');
+    if (!title?.trim()) return;
+    await act(t('act.renameHeading'), () => repo.commit(`studio: rename heading to "${title.trim()}"`, async (s) =>
+      [{ path: M.paths.kavya(ctx.pid), json: M.renameHeading(await s.json(M.paths.kavya(ctx.pid)), id, title.trim()) }]));
+  },
+
+  async 'delete-heading'(el) {
+    hideMenu();
+    const id = el.dataset.heading;
+    const f = M.findVerse(await snap.json(M.paths.kavya(ctx.pid)), id);
+    if (!confirm(t('heading.deleteConfirm', { title: f?.verse.title || '' }))) return;
+    await act(t('act.deleteHeading'), () => repo.commit(`studio: remove heading "${f?.verse.title || id}"`, async (s) =>
+      [{ path: M.paths.kavya(ctx.pid), json: M.removeVerse(await s.json(M.paths.kavya(ctx.pid)), id).kavya }]));
+  },
   origin: (el) => { hideMenu(); showOrigin(el.dataset.verse); },
 
   async 'edit-verse'(el) {
     hideMenu();
     const kavya = await snap.json(M.paths.kavya(ctx.pid));
     const f = M.findVerse(kavya, el.dataset.verse);
-    openDialog(html`<h2>${t('edit.title', { n: `${f.sargaIndex + 1}.${f.verseIndex + 1}` })}</h2>
+    openDialog(html`<h2>${t('edit.title', { n: M.verseNumber(kavya, f.verse.id) })}</h2>
       <form data-form="edit-verse" class="stack"><input type="hidden" name="verse" value="${f.verse.id}">
         <textarea name="text" rows="5" class="dev">${f.verse.text}</textarea>
         <p class="muted">${t('edit.keep')}</p>
@@ -869,7 +949,7 @@ const actions = {
     const kavya = await snap.json(M.paths.kavya(ctx.pid));
     openDialog(html`<h2>${t('move.title')}</h2>
       <form data-form="move-to-sarga" class="stack"><input type="hidden" name="verse" value="${el.dataset.verse}">
-        <select name="sarga">${kavya.sargas.map((s) => html`<option value="${s.id}">${s.title}</option>`)}</select>
+        <select name="target">${targetOptions(kavya, '')}</select>
         ${dialogButtons(t('move.go'))}</form>`);
   },
 
@@ -968,7 +1048,7 @@ const actions = {
 // ---------------------------------------------------------------- events
 document.addEventListener('click', (e) => {
   const menu = $('#menu');
-  if (!menu.hidden && !menu.contains(e.target) && !e.target.closest('[data-action=verse-menu]')) hideMenu();
+  if (!menu.hidden && !menu.contains(e.target) && !e.target.closest('[data-action=verse-menu], [data-action=heading-menu]')) hideMenu();
   const verseLink = e.target.closest('[data-verse-link]');
   if (verseLink) sessionStorage.setItem('sutra-studio-scroll-verse', verseLink.dataset.verseLink);
   const el = e.target.closest('[data-action]');
@@ -978,12 +1058,12 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('contextmenu', (e) => {
-  const verse = e.target.closest('.verse');
-  if (!verse) return;
+  const item = e.target.closest('.verse, .heading');
+  if (!item) return;
   e.preventDefault();
-  const x = e.clientX || verse.getBoundingClientRect().left;
-  const y = e.clientY || verse.getBoundingClientRect().bottom;
-  showMenu(verse.dataset.verse, x, y);
+  const x = e.clientX || item.getBoundingClientRect().left;
+  const y = e.clientY || item.getBoundingClientRect().bottom;
+  showMenu(item.dataset.heading ? headingMenu(item.dataset.heading) : verseMenu(item.dataset.verse), x, y);
 });
 
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMenu(); });
