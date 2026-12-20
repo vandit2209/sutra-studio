@@ -396,8 +396,10 @@ async function tabGenerate(project, kavya) {
   </section>`;
 }
 
-function stateBadge(state) {
-  return html`<span class="badge ${state}">${tv('state', state)}</span>`;
+/** Status badge; a finished instructions change is already applied, so it says so. */
+function stateBadge(state, type) {
+  const label = state === 'done' && type === 'instruct' ? t('state.applied') : tv('state', state);
+  return html`<span class="badge ${state}">${label}</span>`;
 }
 
 const countsText = (c) => t('inst.counts', { a: c.approved, r: c.rejected, p: c.pending });
@@ -415,7 +417,7 @@ async function tabInstances() {
           ${i.request.group ? html`<br><small class="muted">${t('inst.group', { g: i.request.group.slice(-4) })}</small>` : ''}</td>
         <td data-label="${cols.created}">${when(i.request.created_at)} <small class="muted">${i.request.created_by || ''}</small></td>
         <td data-label="${cols.type}">${typeName(i.request.type)}</td>
-        <td data-label="${cols.status}">${stateBadge(i.state)}</td>
+        <td data-label="${cols.status}">${stateBadge(i.state, i.request.type)}</td>
         <td data-label="${cols.review}">${c.total ? countsText(c) : ''}</td>
       </tr>`;
     })}</tbody></table>`;
@@ -468,10 +470,18 @@ async function viewInstance() {
   const cands = candidates?.candidates || [];
   const target = contextTarget(kavya, r.context);
   const parentLink = r.parent ? html`<a href="${link('p', ctx.pid, 'i', r.parent.instance)}">${r.parent.instance}</a>` : '';
+  const verseJob = !r.type || r.type === 'compose' || r.type === 'revise';
+  let changes = '';
+  if (r.type === 'instruct' && inst.state === 'done') {
+    const f = (name) => M.paths.file(ctx.pid, ctx.iid, name);
+    const [before, after, current] = await Promise.all([snap.text(f('instructions.before.md')), snap.text(f('instructions.after.md')), snap.text(r.target)]);
+    if (after != null) changes = instructChanges(ctx.iid, before || '', after, current);
+  }
 
   const meta = html`<dl class="meta">
     <dt>${t('f.type')}</dt><dd>${typeName(r.type)}</dd>
-    ${r.brief ? html`<dt>${t('f.subject')}</dt><dd class="dev">${r.brief}</dd>` : ''}
+    ${r.brief ? html`<dt>${t(r.type === 'instruct' ? 'f.request' : 'f.subject')}</dt><dd class="dev">${r.brief}</dd>` : ''}
+    ${r.target ? html`<dt>${t('f.target')}</dt><dd>${fileLabel(r.target)} <small class="muted">${r.target}</small></dd>` : ''}
     ${r.chandas ? html`<dt>${t('f.metre')}</dt><dd>${metreName(r.chandas)}</dd>` : ''}
     ${r.count ? html`<dt>${t('f.verses')}</dt><dd>${r.count}</dd>` : ''}
     ${r.instructions ? html`<dt>${t('f.directions')}</dt><dd class="dev">${r.instructions}</dd>` : ''}
@@ -481,7 +491,7 @@ async function viewInstance() {
     ${r.parent ? html`<dt>${t('f.context')}</dt><dd>${th('f.continues', { link: parentLink })}
        ${r.parent.candidates?.length ? t('f.candidates', { ids: r.parent.candidates.join(', ') }) : ''}</dd>` : ''}
     <dt>${t('f.requested')}</dt><dd>${t('f.byWhen', { when: when(r.created_at), who: r.created_by || '?' })}</dd>
-    <dt>${t('f.status')}</dt><dd>${stateBadge(inst.state)} ${status.message || ''}
+    <dt>${t('f.status')}</dt><dd>${stateBadge(inst.state, r.type)} ${status.message || ''}
       ${issue ? html` · <a href="${issue.html_url}" target="_blank" rel="noopener">issue #${issue.number}</a>` : ''}</dd>
   </dl>`;
 
@@ -519,7 +529,7 @@ async function viewInstance() {
       ${meta}
       ${stuck ? html`<p class="note">${t('inst.stuck')} <button data-action="ring" data-iid="${ctx.iid}">${t('inst.ring')}</button></p>` : ''}
       ${related}
-      <p><a class="button" href="${link('p', ctx.pid, 'generate')}?parent=${ctx.iid}">${t('inst.continue')}</a></p>
+      ${verseJob ? html`<p><a class="button" href="${link('p', ctx.pid, 'generate')}?parent=${ctx.iid}">${t('inst.continue')}</a></p>` : ''}
     </section>
     ${candidates?.summary ? html`<p class="summary">${candidates.summary}</p>` : ''}
     ${cands.length ? html`<form data-form="review" class="review">
@@ -537,7 +547,8 @@ async function viewInstance() {
           <button type="button" data-action="revise-dialog">${t('rev.reviseSel')}</button>
           <button type="button" class="ghost" data-action="clear-selection">${t('rev.clear')}</button>
         </div>
-      </form>` : inst.state === 'done' && r.type === 'ingest' ? '' : html`<p class="muted">${t('inst.noCands')}</p>`}
+      </form>` : verseJob ? html`<p class="muted">${t('inst.noCands')}</p>` : ''}
+    ${changes}
     ${inst.notes ? html`<details class="panel" ${cands.length ? '' : 'open'}><summary>${t('inst.notes')}</summary><pre class="notes dev">${inst.notes}</pre></details>` : ''}`;
 }
 
@@ -581,18 +592,61 @@ async function tabSkills(project) {
   </section>`;
 }
 
+/** The instruction files an "instruct" job may change, for the current project. */
+const instructionFiles = (pid) => [M.paths.projectInstructions(pid), 'instructions.md'];
+const fileLabel = (path) => (path === 'instructions.md' ? t('ins.general') : t('ins.project'));
+const normText = (s) => (s || '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
+
 async function tabInstructions() {
-  const [root, proj] = await Promise.all([snap.text('instructions.md'), snap.text(M.paths.projectInstructions(ctx.pid))]);
-  return html`<section class="panel">
+  const projPath = M.paths.projectInstructions(ctx.pid);
+  const [root, proj, instances] = await Promise.all([snap.text('instructions.md'), snap.text(projPath), loadInstances(ctx.pid)]);
+  const asks = instances.filter((i) => i.request.type === 'instruct');
+  const working = (path) => asks.some((i) => i.request.target === path && (i.state === 'queued' || i.state === 'running'));
+  // `base` remembers which version of the file this page shows, so a save never overwrites newer changes.
+  const editor = (path, text, rows, saveLabel) => html`<form data-form="instructions" class="stack">
+      <input type="hidden" name="path" value="${path}"><input type="hidden" name="base" value="${snap.blobSha(path) || ''}">
+      ${working(path) ? html`<p class="note">${t('ins.busy')}</p>` : ''}
+      <textarea name="text" rows="${rows}" class="dev">${text || ''}</textarea><button class="primary">${saveLabel}</button></form>`;
+  return html`<section class="panel ask-claude">
+    <h2>${t('ins.askTitle')}</h2>
+    <p class="muted">${t('ins.askRule')}</p>
+    <form data-form="instruct" class="stack">
+      <label>${t('ins.askWhat')}<textarea name="brief" rows="4" required class="dev" placeholder="${t('ins.askPlaceholder')}"></textarea></label>
+      <label>${t('ins.askTarget')}<select name="target">
+        <option value="${projPath}">${t('ins.project')}</option>
+        <option value="instructions.md">${t('ins.general')}</option></select></label>
+      <button class="primary">${t('gen.send')}</button>
+    </form>
+    ${asks.length ? html`<h3>${t('ins.askRecent')}</h3><ul class="asks">${asks.slice(0, 5).map((i) => html`<li>
+        <a href="${link('p', ctx.pid, 'i', i.iid)}" class="dev" title="${i.request.brief || ''}">${i.request.brief || i.iid}</a>
+        <span>${stateBadge(i.state, 'instruct')} <small class="muted">${fileLabel(i.request.target)} · ${when(i.request.created_at)}</small></span></li>`)}</ul>` : ''}
+  </section>
+  <section class="panel">
     <h2>${t('ins.project')}</h2>
     <p class="muted">${t('ins.projectHint')}</p>
-    <form data-form="instructions" class="stack"><input type="hidden" name="path" value="${M.paths.projectInstructions(ctx.pid)}">
-      <textarea name="text" rows="12" class="dev">${proj || ''}</textarea><button class="primary">${t('ins.saveProject')}</button></form>
+    ${editor(projPath, proj, 12, t('ins.saveProject'))}
   </section>
   <section class="panel">
     <h2>${t('ins.general')}</h2>
-    <form data-form="instructions" class="stack"><input type="hidden" name="path" value="instructions.md">
-      <textarea name="text" rows="16" class="dev">${root || ''}</textarea><button class="primary">${t('ins.saveGeneral')}</button></form>
+    ${editor('instructions.md', root, 16, t('ins.saveGeneral'))}
+  </section>`;
+}
+
+/** Before/after comparison of an instruct job, with a button to restore the earlier version. */
+function instructChanges(iid, before, after, current) {
+  const diff = M.lineDiff(before, after);
+  const changed = diff.some((d) => d.op !== ' ');
+  const rows = M.collapseDiff(diff, 3).map((d) => (d.op === '…'
+    ? html`<div class="d skip">${t('inst.unchanged', { n: d.count })}</div>`
+    : html`<div class="d ${d.op === '+' ? 'add' : d.op === '-' ? 'del' : 'ctx'}"><span class="sign">${d.op}</span><span class="line">${d.text || ' '}</span></div>`));
+  const restorable = changed && normText(current) !== normText(before);
+  return html`<section class="panel">
+    <h2>${t('inst.changes')}</h2>
+    ${changed ? html`<div class="diff dev">${rows}</div>` : html`<p>${t('inst.noChange')}</p>`}
+    <div class="row">
+      ${restorable ? html`<button data-action="restore-instructions" data-iid="${iid}">${t('inst.restore')}</button>` : ''}
+      <a class="button" href="${link('p', ctx.pid, 'instructions')}">${t('inst.moreChanges')}</a>
+    </div>
   </section>`;
 }
 
@@ -846,8 +900,30 @@ const forms = {
 
   async instructions(form, data) {
     const path = data.get('path');
+    const base = data.get('base') || '';
     const text = data.get('text').replace(/\r\n/g, '\n');
-    await act(t('act.instructions'), () => repo.commit(`studio: update ${path}`, () => [{ path, text: text.endsWith('\n') ? text : text + '\n' }]));
+    await act(t('act.instructions'), () => repo.commit(`studio: update ${path}`, (s) => {
+      // Claude or someone else changed the file after this page was opened: do not overwrite it.
+      if ((s.blobSha(path) || '') !== base) throw new Error(t('ins.stale'));
+      return [{ path, text: text.endsWith('\n') ? text : text + '\n' }];
+    }));
+  },
+
+  async instruct(form, data) {
+    const brief = data.get('brief').trim();
+    const target = data.get('target');
+    if (!instructionFiles(ctx.pid).includes(target)) throw new Error(`Unknown instructions file: ${target}`);
+    const short = brief.replace(/\s+/g, ' ');
+    const base = {
+      type: 'instruct',
+      title: `${t('type.instruct')}: ${short.length > 60 ? `${short.slice(0, 60)}…` : short}`,
+      brief, target, instructions: '', skills: [], context: {}, parent: null,
+    };
+    await act(t('act.send'), async () => {
+      const { sha, ids } = await createJobs(ctx.pid, base, 1);
+      navigateAfter(link('p', ctx.pid, 'i', ids[0]));
+      return sha;
+    });
   },
 
   async 'edit-verse'(form, data) {
@@ -1008,6 +1084,20 @@ const actions = {
         <label>${t('revise.what')}<textarea name="feedback" rows="5" required class="dev" placeholder="${t('revise.placeholder')}"></textarea></label>
         <label>${t('f.metre')}${metreOptions(inst.request.chandas || '')}</label>
         ${dialogButtons(t('gen.send'))}</form>`);
+  },
+
+  async 'restore-instructions'(el) {
+    const iid = el.dataset.iid;
+    const { request: r } = await loadInstance(ctx.pid, iid);
+    if (!instructionFiles(ctx.pid).includes(r.target)) throw new Error(`Unknown instructions file: ${r.target}`);
+    const f = (name) => M.paths.file(ctx.pid, iid, name);
+    const [after, current] = await Promise.all([snap.text(f('instructions.after.md')), snap.text(r.target)]);
+    const later = normText(current) !== normText(after);
+    if (!confirm(t(later ? 'inst.restoreLater' : 'inst.restoreConfirm', { file: fileLabel(r.target) }))) return;
+    await act(t('act.restore'), () => repo.commit(`studio: restore ${r.target} to before ${iid}`, async (s) => {
+      const before = await s.text(f('instructions.before.md'));
+      return [{ path: r.target, text: before || '' }];
+    }));
   },
 
   async ring(el) {

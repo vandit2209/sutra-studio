@@ -286,3 +286,57 @@ export function issueTitle(type, pid, iid) {
 export function safeFileName(name) {
   return name.normalize('NFC').replace(/[\\/:*?"<>|#%]+/g, '_').replace(/\s+/g, '_').replace(/^\.+/, '');
 }
+
+/**
+ * Line diff of two texts: a list of {op: ' ' | '-' | '+', text}. Common lines at both ends are
+ * matched directly; the changed middle uses a longest-common-subsequence table (bounded in size).
+ */
+export function lineDiff(before, after) {
+  const a = (before || '').replace(/\r\n/g, '\n').split('\n');
+  const b = (after || '').replace(/\r\n/g, '\n').split('\n');
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  const head = a.slice(0, start).map((text) => ({ op: ' ', text }));
+  const tail = a.slice(endA).map((text) => ({ op: ' ', text }));
+  const x = a.slice(start, endA);
+  const y = b.slice(start, endB);
+  let middle;
+  if (x.length * y.length > 4_000_000) {
+    middle = [...x.map((text) => ({ op: '-', text })), ...y.map((text) => ({ op: '+', text }))];
+  } else {
+    const n = x.length;
+    const m = y.length;
+    const lcs = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) lcs[i][j] = x[i] === y[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    }
+    middle = [];
+    let i = 0;
+    let j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && x[i] === y[j]) { middle.push({ op: ' ', text: x[i] }); i++; j++; }
+      else if (i < n && (j === m || lcs[i + 1][j] >= lcs[i][j + 1])) { middle.push({ op: '-', text: x[i] }); i++; }
+      else { middle.push({ op: '+', text: y[j] }); j++; }
+    }
+  }
+  return [...head, ...middle, ...tail];
+}
+
+/** Keep `context` unchanged lines around each change; longer unchanged runs become {op: '…', count}. */
+export function collapseDiff(diff, context = 3) {
+  const changed = diff.map((d) => d.op !== ' ');
+  const near = (i) => changed.slice(Math.max(0, i - context), i + context + 1).some(Boolean);
+  const out = [];
+  let skipped = 0;
+  diff.forEach((d, i) => {
+    if (d.op !== ' ' || near(i)) {
+      if (skipped) { out.push({ op: '…', count: skipped }); skipped = 0; }
+      out.push(d);
+    } else skipped++;
+  });
+  if (skipped) out.push({ op: '…', count: skipped });
+  return out;
+}

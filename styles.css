@@ -200,6 +200,21 @@ pre.notes { white-space: pre-wrap; font-size: 0.98rem; }
 .bulkbar .count { font-weight: 600; margin-right: 0.3rem; }
 .bulkbar button.ghost { background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.4); }
 
+/* Asking Claude to change instructions, and the before/after view */
+.ask-claude { border-left: 4px solid var(--accent); }
+ul.asks { list-style: none; padding: 0; margin: 0; }
+ul.asks li { display: flex; flex-wrap: wrap; gap: 0.3rem 0.75rem; align-items: center; justify-content: space-between; padding: 0.45rem 0; border-bottom: 1px solid var(--line); }
+ul.asks li a { flex: 1 1 14rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; font-size: 0.95rem; margin-bottom: 0.8rem; }
+.diff .d { display: grid; grid-template-columns: 1.4rem 1fr; padding: 0.1rem 0.5rem; }
+.diff .line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff .sign { color: var(--muted); user-select: none; }
+.diff .add { background: #e6f4e8; }
+.diff .add .sign { color: var(--ok); font-weight: 600; }
+.diff .del { background: #fbe9e7; text-decoration: line-through; text-decoration-color: rgba(163, 39, 31, 0.45); }
+.diff .del .sign { color: var(--bad); font-weight: 600; }
+.diff .skip { display: block; text-align: center; color: var(--muted); font-size: 0.85rem; background: #f6f2ea; font-family: 'Noto Sans', 'Noto Sans Gujarati', sans-serif; }
+
 ul.files, ul.history { list-style: none; padding: 0; margin: 0; }
 ul.files li, ul.history li { display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
 ul.files li span:first-child, ul.history li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
