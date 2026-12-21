@@ -144,6 +144,10 @@ function parseRoute() {
 const link = (...parts) => '#/' + parts.map(encodeURIComponent).join('/');
 
 let renderSeq = 0;
+let scrolledFor = null;
+const RETURN_KEY = 'sutra-studio-return';
+/** A link that opens the mahākāvya scrolled to a chapter, section, subsection or verse. */
+const shareUrl = (id) => `${location.origin}${location.pathname}${link('p', ctx.pid, 'kavya')}?at=${encodeURIComponent(id)}`;
 async function render() {
   const seq = ++renderSeq;
   const { parts, query } = parseRoute();
@@ -152,6 +156,7 @@ async function render() {
   paintChrome();
   hideMenu();
   $('#who').textContent = cfg.name ? `${cfg.name} · ${repo?.fullName || ''}` : '';
+  if (!repo && parts[0] !== 'settings' && location.hash.length > 2) sessionStorage.setItem(RETURN_KEY, location.hash);
   if (!repo || parts[0] === 'settings') { app.innerHTML = fmt(viewSettings()); return; }
   try {
     if (!snap) {
@@ -173,8 +178,14 @@ async function render() {
     document.body.classList.remove('has-bulkbar');
     synced();
     $('#banner').hidden = true;
-    const focus = query.get('c');
-    if (focus) document.getElementById(`cand-${focus}`)?.scrollIntoView({ block: 'center' });
+    // Scroll to a candidate (?c=) or a chapter/section/verse (?at=) once per address, not on every refresh.
+    if (location.hash !== scrolledFor) {
+      scrolledFor = location.hash;
+      const c = query.get('c');
+      const at = query.get('at');
+      const el = (c && document.getElementById(`cand-${c}`)) || (at && (document.getElementById(`verse-${at}`) || document.getElementById(`sarga-${at}`)));
+      if (el) { el.scrollIntoView({ block: c ? 'center' : 'start' }); el.classList.add('flash'); }
+    }
   } catch (e) {
     if (seq !== renderSeq) return;
     app.innerHTML = fmt(html`<div class="panel error"><h2>${t('err.load')}</h2><p>${explain(e)}</p>
@@ -313,9 +324,11 @@ function tabKavya(kavya) {
   const sargas = kavya.sargas.map((s, si) => {
     const nums = M.numberSarga(s, si);
     const hasVerses = s.verses.some((v) => !M.isHeading(v));
-    return html`<section class="sarga">
-    <h2 class="dev">${s.title} <button class="icon" title="${t('kavya.rename')}" aria-label="${t('kavya.rename')}" data-action="rename-sarga" data-sarga="${s.id}">✎</button></h2>
-    ${s.verses.map((v) => (M.isHeading(v) ? headingRow(v, nums.get(v.id)) : html`<article class="verse" id="verse-${v.id}" tabindex="0" data-verse="${v.id}">
+    return html`<section class="sarga" id="sarga-${s.id}">
+    <h2 class="dev">${s.title}
+      <button class="icon" title="${t('kavya.rename')}" aria-label="${t('kavya.rename')}" data-action="rename-sarga" data-sarga="${s.id}">✎</button>
+      <button class="icon" title="${t('share.copy')}" aria-label="${t('share.copy')}" data-action="copy-link" data-at="${s.id}">🔗</button></h2>
+    ${s.verses.map((v) => (M.isHeading(v) ? headingRow(v, nums.get(v.id)) : html`<article class="verse" id="verse-${v.id}" tabindex="0" data-verse="${v.id}" data-origin="${v.origin?.instance || ''}">
         <div class="num">${nums.get(v.id)}</div>
         <div class="text dev">${v.text}</div>
         <button class="icon more" title="${t('kavya.options')}" aria-label="${t('kavya.options')}" data-action="verse-menu" data-verse="${v.id}">⋯</button>
@@ -377,13 +390,13 @@ async function tabGenerate(project, kavya) {
       <label>${t('gen.subject')}<textarea name="brief" rows="3" required>${pr.brief || ''}</textarea></label>
       <div class="grid2">
         <label>${t('gen.metre')}${metreOptions(pr.chandas || '')}</label>
-        <label>${t('gen.count')}<input name="count" type="number" inputmode="numeric" min="1" max="50" value="${pr.count || 5}"></label>
+        <label>${t('gen.count')} <small>${t('gen.countHint')}</small><input name="count" type="number" inputmode="numeric" min="0" max="50" value="${pr.count ?? 5}"></label>
       </div>
       <label>${t('gen.directions')}<textarea name="instructions" rows="3">${pr.instructions || ''}</textarea></label>
       <div class="grid2">
         <label>${t('gen.sarga')}<select name="target">${targetOptions(kavya, targetSel)}</select></label>
-        <label>${t('gen.variants')} <small>${t('gen.variantsHint')}</small>
-          <select name="variants"><option>1</option><option>2</option><option>3</option></select></label>
+        <label>${t('gen.extra')} <small>${t('gen.extraHint')}</small>
+          <select name="extra"><option value="0" selected>0</option><option value="1">1</option><option value="2">2</option></select></label>
       </div>
       <label class="check"><input type="checkbox" name="include_kavya" ${pr.context?.include_kavya === false ? '' : 'checked'}> ${t('gen.includeKavya')}</label>
       <fieldset><legend>${t('gen.skills')}</legend>
@@ -433,8 +446,43 @@ function checkBadge(check, chandas) {
 function fieldsList(fields) {
   const entries = Object.entries(fields || {});
   if (!entries.length) return '';
-  return html`<details class="fields"><summary>${t('rev.details', { keys: entries.map(([k]) => k).join(', ') })}</summary>
-    <dl>${entries.map(([k, v]) => html`<dt>${k}</dt><dd class="dev">${typeof v === 'string' ? v : JSON.stringify(v)}</dd>`)}</dl></details>`;
+  return html`<dl class="fields">${entries.map(([k, v]) => html`<dt>${k}</dt><dd class="dev">${typeof v === 'string' ? v : JSON.stringify(v)}</dd>`)}</dl>`;
+}
+
+/** Everything about one candidate (word split, meaning, notes, metre check), opened by tapping it. */
+async function showCandidate(cid) {
+  const [{ kavya }, inst] = await Promise.all([loadProject(ctx.pid), loadInstance(ctx.pid, ctx.iid)]);
+  const c = inst.candidates?.candidates?.find((x) => x.id === cid);
+  if (!c) return;
+  const rv = inst.review?.[c.id];
+  const st = rv?.state || 'pending';
+  const where = rv?.verse ? M.verseNumber(kavya, rv.verse) : '';
+  const check = c.chandas_check;
+  const [revInst, revCand] = (c.revises || '').split('/');
+  openDialog(html`<h2>${t('cand.title', { id: c.id })}</h2>
+    <p class="row">${checkBadge(check, c.chandas)} <span class="badge ${st}">${tv('rstate', st)}${where ? ` → ${where}` : ''}</span></p>
+    <div class="text dev">${c.text}</div>
+    ${check?.ok === false ? html`<p class="problems"><b>${t('cand.metreBad')}</b></p><ul class="problems">${(check.problems || []).map((p) => html`<li>${p}</li>`)}</ul>` : ''}
+    ${check?.ok === true ? html`<p class="muted small">${t('cand.metreOk')}</p>` : ''}
+    ${fieldsList(c.fields)}
+    ${c.notes ? html`<h3>${t('origin.note')}</h3><p>${c.notes}</p>` : ''}
+    ${c.revises ? html`<p class="muted">${th('rev.revises', { link: html`<a href="${link('p', ctx.pid, 'i', revInst)}?c=${revCand || ''}" data-action="close-dialog">${c.revises}</a>` })}</p>` : ''}
+    ${decideButtons(c, st, where, rv?.verse)}
+    <div class="row dialog-actions"><button data-action="close-dialog">${t('close')}</button></div>`);
+}
+
+/** Select mode: at least one candidate is ticked; a tap on a card then selects instead of opening it. */
+function tapCandidate(card) {
+  if (selectedCandidates().length) {
+    const box = card.querySelector('input[name=cand]');
+    if (box && !box.disabled) {
+      box.checked = !box.checked;
+      reviewForm().dataset.dirty = '1';
+      updateBulkBar();
+    }
+  } else {
+    showCandidate(card.dataset.cand).catch((err) => toast(explain(err), 'error', 9000));
+  }
 }
 
 /** The buttons under one candidate: what can be decided depends on its current state. */
@@ -443,7 +491,7 @@ function decideButtons(c, st, where, verseId) {
   if (st === 'approved') {
     return html`<footer class="decide">
       <span class="in-kavya">${where ? t('rev.inKavya', { n: where }) : t('rstate.approved')}</span>
-      ${verseId ? html`<a class="button" href="${link('p', ctx.pid, 'kavya')}" data-verse-link="${verseId}">${t('rev.viewKavya')}</a>` : ''}
+      ${verseId ? html`<a class="button" href="${link('p', ctx.pid, 'kavya')}?at=${verseId}">${t('rev.viewKavya')}</a>` : ''}
       ${revise}</footer>`;
   }
   if (st === 'rejected') {
@@ -483,7 +531,7 @@ async function viewInstance() {
     ${r.brief ? html`<dt>${t(r.type === 'instruct' ? 'f.request' : 'f.subject')}</dt><dd class="dev">${r.brief}</dd>` : ''}
     ${r.target ? html`<dt>${t('f.target')}</dt><dd>${fileLabel(r.target)} <small class="muted">${r.target}</small></dd>` : ''}
     ${r.chandas ? html`<dt>${t('f.metre')}</dt><dd>${metreName(r.chandas)}</dd>` : ''}
-    ${r.count ? html`<dt>${t('f.verses')}</dt><dd>${r.count}</dd>` : ''}
+    ${r.type === 'compose' && r.count != null ? html`<dt>${t('f.verses')}</dt><dd>${r.count || t('f.countFree')}</dd>` : ''}
     ${r.instructions ? html`<dt>${t('f.directions')}</dt><dd class="dev">${r.instructions}</dd>` : ''}
     ${r.feedback ? html`<dt>${t('f.feedback')}</dt><dd class="dev">${r.feedback}</dd>` : ''}
     ${r.source ? html`<dt>${t('f.source')}</dt><dd>${r.source} ${r.pages ? t('f.pages', { p: r.pages }) : ''}</dd>` : ''}
@@ -506,18 +554,15 @@ async function viewInstance() {
     const st = rv?.state || 'pending';
     const where = rv?.verse ? M.verseNumber(kavya, rv.verse) : '';
     const bad = c.chandas_check?.ok === false;
-    const [revInst, revCand] = (c.revises || '').split('/');
-    return html`<article class="candidate ${st} ${focus === c.id ? 'focus' : ''} ${bad ? 'metre-bad' : ''}" id="cand-${c.id}">
+    const details = c.notes || bad || c.revises || Object.keys(c.fields || {}).length;
+    return html`<article class="candidate ${st} ${focus === c.id ? 'focus' : ''} ${bad ? 'metre-bad' : ''}" id="cand-${c.id}" data-cand="${c.id}" tabindex="0">
       <header>
         <label class="pick"><input type="checkbox" name="cand" value="${c.id}" ${st === 'approved' ? 'disabled' : ''}> <b>${c.id}</b></label>
         ${checkBadge(c.chandas_check, c.chandas)}
         <span class="badge ${st}">${tv('rstate', st)}${where ? ` → ${where}` : ''}</span>
-        ${c.revises ? html`<small class="muted">${th('rev.revises', { link: html`<a href="${link('p', ctx.pid, 'i', revInst)}?c=${revCand || ''}">${c.revises}</a>` })}</small>` : ''}
+        ${details ? html`<span class="info-hint" aria-hidden="true">ⓘ</span>` : ''}
       </header>
       <div class="text dev">${c.text}</div>
-      ${c.notes ? html`<p class="muted">${c.notes}</p>` : ''}
-      ${bad ? html`<ul class="problems">${(c.chandas_check.problems || []).map((p) => html`<li>${p}</li>`)}</ul>` : ''}
-      ${fieldsList(c.fields)}
       ${decideButtons(c, st, where, rv?.verse)}
     </article>`;
   });
@@ -537,7 +582,9 @@ async function viewInstance() {
           <label class="target">${t('rev.target')} <select name="target">${targetOptions(kavya, target)}</select></label>
           <span class="muted small">${countsText(counts)}</span>
           ${counts.pending ? html`<button type="button" data-action="select-all">${t('rev.selectAll')}</button>` : ''}
+          ${counts.approved ? html`<button type="button" class="danger" data-action="retract-instance" data-iid="${ctx.iid}" data-n="${counts.approved}">${t('rev.retractAll', { n: counts.approved })}</button>` : ''}
         </div>
+        <p class="muted small hint">${t('rev.tapHint')}</p>
         ${candidateCards}
         <div class="bulkbar" hidden>
           <span class="count"></span>
@@ -672,9 +719,18 @@ const verseMenu = (id) => html`
     <button data-action="move-to-sarga" data-verse="${id}">${t('menu.toSarga')}</button>
     <button data-action="add-heading" data-kind="section" data-before="${id}">${t('menu.sectionHere')}</button>
     <button data-action="add-heading" data-kind="subsection" data-before="${id}">${t('menu.subsectionHere')}</button>
-    <button data-action="unapprove" data-verse="${id}" class="danger">${t('menu.unapprove')}</button>`;
+    <button data-action="copy-link" data-at="${id}">${t('share.copyVerse')}</button>
+    <button data-action="unapprove" data-verse="${id}" class="danger">${t('menu.unapprove')}</button>
+    ${retractItem(id)}`;
+/** "Retract all N verses from this request", when the verse came from a request that gave more than one. */
+function retractItem(verseId) {
+  const iid = document.getElementById(`verse-${verseId}`)?.dataset.origin;
+  const n = iid ? document.querySelectorAll(`.verse[data-origin="${CSS.escape(iid)}"]`).length : 0;
+  return n > 1 ? html`<button data-action="retract-instance" data-iid="${iid}" data-n="${n}" class="danger">${t('menu.retractInstance', { n })}</button>` : '';
+}
 const headingMenu = (id) => html`
     <button data-action="rename-heading" data-heading="${id}">${t('menu.renameHeading')}</button>
+    <button data-action="copy-link" data-at="${id}">${t('share.copy')}</button>
     <button data-action="move-verse" data-verse="${id}" data-delta="-1">${t('menu.up')}</button>
     <button data-action="move-verse" data-verse="${id}" data-delta="1">${t('menu.down')}</button>
     <button data-action="delete-heading" data-heading="${id}" class="danger">${t('menu.deleteHeading')}</button>`;
@@ -810,7 +866,8 @@ const forms = {
     try {
       snap = await repo.latest();
       toast(t('settings.connected'), 'ok');
-      location.hash = '#/';
+      location.hash = sessionStorage.getItem(RETURN_KEY) || '#/';
+      sessionStorage.removeItem(RETURN_KEY);
       await render();
     } catch (e) {
       toast(explain(e), 'error', 9000);
@@ -840,13 +897,13 @@ const forms = {
       title: data.get('title').trim(),
       brief: data.get('brief').trim(),
       chandas: data.get('chandas').trim(),
-      count: Number(data.get('count')) || 1,
+      count: Math.max(0, Math.min(50, parseInt(data.get('count'), 10) || 0)), // 0 = Claude decides how many
       instructions: data.get('instructions').trim(),
       skills: data.getAll('skill'),
       context: { sarga: target.sargaId, section: target.headingId, include_kavya: data.get('include_kavya') === 'on' },
       parent: parent ? { instance: parent, candidates: [] } : null,
     };
-    const variants = Number(data.get('variants')) || 1;
+    const variants = 1 + (Number(data.get('extra')) || 0); // extra parallel attempts on top of the one run
     await act(t('act.send'), async () => {
       const { sha, ids } = await createJobs(ctx.pid, base, variants);
       navigateAfter(ids.length === 1 ? link('p', ctx.pid, 'i', ids[0]) : link('p', ctx.pid, 'instances'));
@@ -1086,6 +1143,33 @@ const actions = {
         ${dialogButtons(t('gen.send'))}</form>`);
   },
 
+  async 'copy-link'(el) {
+    hideMenu();
+    const url = shareUrl(el.dataset.at);
+    try {
+      await navigator.clipboard.writeText(url);
+      toast(t('share.copied'), 'ok', 6000);
+    } catch {
+      prompt(t('share.prompt'), url);
+    }
+  },
+
+  async 'retract-instance'(el) {
+    hideMenu();
+    const iid = el.dataset.iid;
+    if (!confirm(t('retract.confirm', { n: el.dataset.n || '' }))) return;
+    await act(t('act.retract'), () => repo.commit(`studio: retract all verses of ${iid} from the kavya`, async (s) => {
+      const { kavya, verses } = M.removeInstanceVerses(await s.json(M.paths.kavya(ctx.pid)), iid);
+      const reviewPath = M.paths.file(ctx.pid, iid, 'review.json');
+      const review = await s.json(reviewPath, {});
+      const approved = Object.keys(review).filter((cid) => review[cid]?.state === 'approved');
+      if (!verses.length && !approved.length) throw new Error(t('retract.none'));
+      const changes = [{ path: M.paths.kavya(ctx.pid), json: kavya }];
+      if (s.has(reviewPath)) changes.push({ path: reviewPath, json: M.resetReview(review, [...new Set([...approved, ...verses.map((v) => v.origin.candidate)])]) });
+      return changes;
+    }));
+  },
+
   async 'restore-instructions'(el) {
     const iid = el.dataset.iid;
     const { request: r } = await loadInstance(ctx.pid, iid);
@@ -1139,8 +1223,8 @@ const actions = {
 document.addEventListener('click', (e) => {
   const menu = $('#menu');
   if (!menu.hidden && !menu.contains(e.target) && !e.target.closest('[data-action=verse-menu], [data-action=heading-menu]')) hideMenu();
-  const verseLink = e.target.closest('[data-verse-link]');
-  if (verseLink) sessionStorage.setItem('sutra-studio-scroll-verse', verseLink.dataset.verseLink);
+  const card = e.target.closest('.candidate[data-cand]');
+  if (card && !e.target.closest('button, a, input, label, select, summary') && !e.target.closest('dialog')) { tapCandidate(card); return; }
   const el = e.target.closest('[data-action]');
   if (!el || !actions[el.dataset.action]) return;
   if (el.tagName !== 'A') e.preventDefault();
@@ -1156,7 +1240,10 @@ document.addEventListener('contextmenu', (e) => {
   showMenu(item.dataset.heading ? headingMenu(item.dataset.heading) : verseMenu(item.dataset.verse), x, y);
 });
 
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMenu(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') hideMenu();
+  if (e.key === 'Enter' && e.target.matches?.('.candidate[data-cand]')) { e.preventDefault(); tapCandidate(e.target); }
+});
 
 document.addEventListener('submit', (e) => {
   const form = e.target.closest('form[data-form]');
@@ -1176,16 +1263,6 @@ $('#lang-toggle').addEventListener('click', (e) => {
 
 window.addEventListener('hashchange', render);
 
-// After "View in mahākāvya", scroll to and highlight the verse.
-new MutationObserver(() => {
-  const id = sessionStorage.getItem('sutra-studio-scroll-verse');
-  const el = id && document.getElementById(`verse-${id}`);
-  if (!el) return;
-  sessionStorage.removeItem('sutra-studio-scroll-verse');
-  el.scrollIntoView({ block: 'center' });
-  el.classList.add('flash');
-}).observe($('#app'), { childList: true });
-
 $('#banner-refresh').addEventListener('click', async () => { snap = await repo.latest(); render(); });
 
 // Poll for changes (Claude finishing, other people's edits). Never re-render under someone's typing.
@@ -1194,12 +1271,18 @@ function isEditing() {
 }
 setInterval(async () => {
   if (!repo || !snap || document.hidden || busy) return;
+  const seen = snap;
+  // A save that finishes while this check waits on GitHub has newer data than what the check fetched.
+  const overtaken = () => busy || snap !== seen;
   try {
     const sha = await repo.headSha();
+    if (overtaken()) return;
     if (sha === snap.sha) { synced(); return; }
     issuesCache = null;
     if (isEditing()) { $('#banner').hidden = false; return; }
-    snap = await repo.snapshot(sha);
+    const next = await repo.snapshot(sha);
+    if (overtaken()) return;
+    snap = next;
     await render();
   } catch { $('#sync').textContent = t('sync.offline'); }
 }, POLL_MS);

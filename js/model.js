@@ -222,6 +222,23 @@ export function moveVerse(kavya, verseId, delta) {
   return k;
 }
 
+/**
+ * Take every verse that came from one instance out of the kavya (headings stay).
+ * Returns {kavya, verses}; the caller resets those candidates' review entries.
+ */
+export function removeInstanceVerses(kavya, instance) {
+  const k = clone(kavya);
+  const verses = [];
+  for (const s of k.sargas) {
+    s.verses = s.verses.filter((v) => {
+      if (isHeading(v) || v.origin?.instance !== instance) return true;
+      verses.push(v);
+      return false;
+    });
+  }
+  return { kavya: k, verses };
+}
+
 /** Move a verse to the end of a sarga, or to the end of one of its sections (`headingId`). */
 export function moveVerseToSarga(kavya, verseId, sargaId, headingId = null) {
   const k = clone(kavya);

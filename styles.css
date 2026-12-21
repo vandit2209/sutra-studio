@@ -200,6 +200,17 @@ pre.notes { white-space: pre-wrap; font-size: 0.98rem; }
 .bulkbar .count { font-weight: 600; margin-right: 0.3rem; }
 .bulkbar button.ghost { background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.4); }
 
+/* Tapping a candidate opens its details; shared links scroll to a chapter, section or verse */
+.candidate[data-cand] { cursor: pointer; }
+.candidate[data-cand]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.candidate .info-hint { margin-left: auto; color: var(--muted); }
+.sarga, .heading, .verse, .candidate { scroll-margin-top: 4.5rem; }
+.sarga.flash > h2 { animation: flash 2s ease-out; }
+.candidate.flash { animation: flash 2s ease-out; }
+dl.fields dt { font-weight: 600; margin-top: 0.5rem; }
+dl.fields dd { margin: 0 0 0 0.5rem; white-space: pre-line; }
+.sarga h2 .icon { font-size: 0.95rem; }
+
 /* Asking Claude to change instructions, and the before/after view */
 .ask-claude { border-left: 4px solid var(--accent); }
 ul.asks { list-style: none; padding: 0; margin: 0; }
@@ -263,7 +274,7 @@ dialog .path { overflow-wrap: anywhere; }
   dl.meta dt { font-size: 0.82rem; margin-top: 0.45rem; }
 
   .candidate { padding: 0.75rem; }
-  .decide > button, .decide > .button { flex: 1 1 30%; }
+  .decide > button, .decide > .button { flex: 1 1 auto; white-space: nowrap; }
   .decide .in-kavya { flex-basis: 100%; }
 
   .bulkbar { left: 0.5rem; right: 0.5rem; transform: none; bottom: max(0.5rem, env(safe-area-inset-bottom)); max-width: none; }
