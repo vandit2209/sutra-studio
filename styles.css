@@ -200,20 +200,6 @@ pre.notes { white-space: pre-wrap; font-size: 0.98rem; }
 .bulkbar .count { font-weight: 600; margin-right: 0.3rem; }
 .bulkbar button.ghost { background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.4); }
 
-/* Voice and files sent with a request */
-fieldset.attach { display: flex; flex-direction: column; gap: 0.5rem; }
-fieldset.attach label.inline { flex-direction: row; align-items: center; gap: 0.4rem; font-weight: 400; }
-fieldset.attach label.button { cursor: pointer; }
-ul.attach-list { list-style: none; padding: 0; margin: 0; }
-ul.attach-list li { display: flex; flex-wrap: wrap; gap: 0.4rem 0.75rem; align-items: center; padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
-ul.attach-list .name { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
-ul.attach-list audio, .attachments audio { height: 36px; max-width: 100%; }
-button.recording { background: var(--bad); color: #fff; border-color: var(--bad); animation: pulse 1.2s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: 0.75; } }
-.attachments li.attachment { flex-wrap: wrap; }
-.attachments .transcript { flex-basis: 100%; background: #f6efe3; border-radius: 6px; padding: 0.4rem 0.7rem; }
-.attachments .transcript div { white-space: pre-wrap; margin-top: 0.3rem; }
-
 /* Asking Claude to change instructions, and the before/after view */
 .ask-claude { border-left: 4px solid var(--accent); }
 ul.asks { list-style: none; padding: 0; margin: 0; }

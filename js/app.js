@@ -149,7 +149,6 @@ async function render() {
   const { parts, query } = parseRoute();
   ctx = { query };
   const app = $('#app');
-  stopRecording();
   paintChrome();
   hideMenu();
   $('#who').textContent = cfg.name ? `${cfg.name} · ${repo?.fullName || ''}` : '';
@@ -374,8 +373,8 @@ async function tabGenerate(project, kavya) {
     ${parent ? html`<p class="note">${th('gen.continuing', { link: parentLink })}</p>` : ''}
     <form data-form="generate" class="stack">
       <input type="hidden" name="parent" value="${parentId || ''}">
-      <label>${t('gen.shortTitle')} <small>${t('gen.titleHint')}</small><input name="title" value="${parent ? `${pr.title || ''} ${t('gen.continued')}` : ''}" placeholder="e.g. गुरुवन्दना"></label>
-      <label>${t('gen.subject')}<textarea name="brief" rows="3">${pr.brief || ''}</textarea></label>
+      <label>${t('gen.shortTitle')}<input name="title" required value="${parent ? `${pr.title || ''} ${t('gen.continued')}` : ''}" placeholder="e.g. गुरुवन्दना"></label>
+      <label>${t('gen.subject')}<textarea name="brief" rows="3" required>${pr.brief || ''}</textarea></label>
       <div class="grid2">
         <label>${t('gen.metre')}${metreOptions(pr.chandas || '')}</label>
         <label>${t('gen.count')}<input name="count" type="number" inputmode="numeric" min="1" max="50" value="${pr.count || 5}"></label>
@@ -391,7 +390,6 @@ async function tabGenerate(project, kavya) {
         ${skills.length ? skills.map((s) => html`<label class="check" title="${s.description}"><input type="checkbox" name="skill" value="${s.dir}" ${enabled.has(s.dir) ? 'checked' : ''}> <span>${s.name}
           <small class="muted">${s.description}</small></span></label>`) : html`<p class="muted">${t('gen.noSkills')}</p>`}
       </fieldset>
-      ${attachBox()}
       <button class="primary">${t('gen.send')}</button>
       <p class="muted">${t('gen.background')}</p>
     </form>
@@ -473,21 +471,6 @@ async function viewInstance() {
   const target = contextTarget(kavya, r.context);
   const parentLink = r.parent ? html`<a href="${link('p', ctx.pid, 'i', r.parent.instance)}">${r.parent.instance}</a>` : '';
   const verseJob = !r.type || r.type === 'compose' || r.type === 'revise';
-  const attachPaths = snap.list(`${M.paths.instance(ctx.pid, ctx.iid)}/attachments`).filter((p) => !p.endsWith('.transcript.md'));
-  const transcripts = await Promise.all(attachPaths.map((p) => snap.text(`${p}.transcript.md`)));
-  const attachments = attachPaths.length ? html`<section class="panel attachments">
-      <h3>${t('att.list')}</h3>
-      <ul class="files">${attachPaths.map((p, i) => {
-        const name = p.split('/').pop();
-        const audio = isAudio(name);
-        return html`<li class="attachment">
-          <span>${name}</span>
-          ${audio ? html`<button data-action="play-attachment" data-path="${p}">${t('att.play')}</button>` : ''}
-          <button data-action="download-attachment" data-path="${p}">${t('att.download')}</button>
-          ${audio && transcripts[i] != null ? html`<details class="transcript" open><summary>${t('att.transcript')}</summary><div class="dev">${transcripts[i].replace(/^<!--[\s\S]*?-->\s*/, '')}</div></details>` : ''}
-          ${audio && transcripts[i] == null && inst.state === 'done' ? html`<p class="muted small">${t('att.noTranscript')}</p>` : ''}
-        </li>`;
-      })}</ul></section>` : '';
   let changes = '';
   if (r.type === 'instruct' && inst.state === 'done') {
     const f = (name) => M.paths.file(ctx.pid, ctx.iid, name);
@@ -565,7 +548,6 @@ async function viewInstance() {
           <button type="button" class="ghost" data-action="clear-selection">${t('rev.clear')}</button>
         </div>
       </form>` : verseJob ? html`<p class="muted">${t('inst.noCands')}</p>` : ''}
-    ${attachments}
     ${changes}
     ${inst.notes ? html`<details class="panel" ${cands.length ? '' : 'open'}><summary>${t('inst.notes')}</summary><pre class="notes dev">${inst.notes}</pre></details>` : ''}`;
 }
@@ -629,11 +611,10 @@ async function tabInstructions() {
     <h2>${t('ins.askTitle')}</h2>
     <p class="muted">${t('ins.askRule')}</p>
     <form data-form="instruct" class="stack">
-      <label>${t('ins.askWhat')}<textarea name="brief" rows="4" class="dev" placeholder="${t('ins.askPlaceholder')}"></textarea></label>
+      <label>${t('ins.askWhat')}<textarea name="brief" rows="4" required class="dev" placeholder="${t('ins.askPlaceholder')}"></textarea></label>
       <label>${t('ins.askTarget')}<select name="target">
         <option value="${projPath}">${t('ins.project')}</option>
         <option value="instructions.md">${t('ins.general')}</option></select></label>
-      ${attachBox()}
       <button class="primary">${t('gen.send')}</button>
     </form>
     ${asks.length ? html`<h3>${t('ins.askRecent')}</h3><ul class="asks">${asks.slice(0, 5).map((i) => html`<li>
@@ -746,88 +727,17 @@ async function showOrigin(verseId) {
 }
 
 // ---------------------------------------------------------------- writes
-// ---------------------------------------------------------------- attachments: files and voice recordings sent with a request
-const AUDIO_EXT = /\.(webm|weba|ogg|oga|opus|m4a|mp4|mp3|wav|aac|flac|amr|3gp|wma|aiff?)$/i;
-const isAudio = (name, type = '') => type.startsWith('audio/') || AUDIO_EXT.test(name);
-const AUDIO_LANGS = [['gu-IN', 'ગુજરાતી'], ['sa-IN', 'संस्कृतम्'], ['hi-IN', 'हिन्दी'], ['en-IN', 'English'], ['unknown', null]];
-const pendingFiles = new WeakMap(); // form element → [{ file, url }]
-const filesOf = (form) => (pendingFiles.get(form) || []).map((x) => x.file);
-const sizeLabel = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-
-function attachBox() {
-  return html`<fieldset class="attach">
-    <legend>${t('att.title')}</legend>
-    <div class="row">
-      <label class="button">${t('att.add')}<input type="file" multiple hidden data-attach-input></label>
-      <button type="button" data-action="record">${t('att.record')}</button>
-      <label class="inline">${t('att.lang')} <select name="audio_language">${AUDIO_LANGS.map(([code, name]) => html`<option value="${code}">${name || t('att.langAuto')}</option>`)}</select></label>
-    </div>
-    <ul class="attach-list"></ul>
-    <p class="muted small">${t('att.hint')}</p>
-  </fieldset>`;
-}
-
-function renderAttachList(form) {
-  const list = form.querySelector('.attach-list');
-  if (!list) return;
-  list.innerHTML = fmt((pendingFiles.get(form) || []).map(({ file, url }, i) => html`<li>
-    <span class="name">${file.name} <small class="muted">${sizeLabel(file.size)}</small></span>
-    ${isAudio(file.name, file.type) ? html`<audio controls preload="metadata" src="${url}"></audio>` : ''}
-    <button type="button" class="icon" data-action="remove-attachment" data-index="${i}" title="${t('att.remove')}" aria-label="${t('att.remove')}">✕</button></li>`));
-}
-
-function addFiles(form, files) {
-  const tooBig = files.filter((f) => f.size > MAX_UPLOAD);
-  if (tooBig.length) toast(t('src.tooBig', { names: tooBig.map((f) => f.name).join(', ') }), 'error');
-  const items = pendingFiles.get(form) || [];
-  for (const file of files.filter((f) => f.size <= MAX_UPLOAD)) items.push({ file, url: URL.createObjectURL(file) });
-  pendingFiles.set(form, items);
-  if (items.length) form.dataset.dirty = '1'; // keep the page from refreshing under the user
-  renderAttachList(form);
-}
-
-let recording = null; // { recorder, button, timer, started }
-const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
-function stopRecording() {
-  if (!recording) return;
-  clearInterval(recording.timer);
-  recording.recorder.stop();
-  recording = null;
-}
-
-/** Changes that write a request's attachments into its instance folder; returns [changes, names]. */
-async function attachmentChanges(pid, iid, files) {
-  const used = new Set();
-  const changes = [];
-  for (const f of files) {
-    let name = M.safeFileName(f.name) || 'file';
-    for (let n = 2; used.has(name); n++) name = name.replace(/(\.[^.]*)?$/, (ext) => `-${n}${ext || ''}`);
-    used.add(name);
-    changes.push({ path: `${M.paths.instance(pid, iid)}/attachments/${name}`, base64: bytesToBase64(new Uint8Array(await f.arrayBuffer())) });
-  }
-  return [changes, [...used].map((n) => `attachments/${n}`)];
-}
-
-async function createJobs(pid, base, variants = 1, files = []) {
+async function createJobs(pid, base, variants = 1) {
   const at = M.nowIso();
   const reqs = Array.from({ length: variants }, () => ({
     ...base, id: M.newInstanceId(), project: pid, created_at: at, created_by: me(),
   }));
   if (variants > 1) reqs.forEach((r) => { r.group = reqs[0].id; });
-  const extra = [];
-  for (const r of reqs) {
-    if (!files.length) continue;
-    const [changes, names] = await attachmentChanges(pid, r.id, files);
-    r.attachments = names;
-    if (!files.some((f) => isAudio(f.name, f.type))) delete r.audio_language;
-    extra.push(...changes);
-  }
-  if (!files.length) reqs.forEach((r) => delete r.audio_language);
   const label = `studio: request ${base.type}${variants > 1 ? ` ×${variants}` : ''} — ${base.title}`;
-  const sha = await repo.commit(label, () => [...reqs.flatMap((r) => [
+  const sha = await repo.commit(label, () => reqs.flatMap((r) => [
     { path: M.paths.file(pid, r.id, 'request.json'), json: r },
     { path: M.paths.file(pid, r.id, 'status.json'), json: { state: 'queued', updated_at: at, message: '' } },
-  ]), ...extra]);
+  ]));
   for (const r of reqs) await ringDoorbell(pid, r);
   return { sha, ids: reqs.map((r) => r.id) };
 }
@@ -925,14 +835,10 @@ const forms = {
   async generate(form, data) {
     const parent = data.get('parent');
     const target = parseTarget(data.get('target'));
-    const files = filesOf(form);
-    const brief = data.get('brief').trim();
-    if (!brief && !files.length) return toast(t('att.needSomething'), 'error');
     const base = {
       type: 'compose',
-      title: data.get('title').trim() || requestTitle(brief, files),
-      brief,
-      audio_language: data.get('audio_language'),
+      title: data.get('title').trim(),
+      brief: data.get('brief').trim(),
       chandas: data.get('chandas').trim(),
       count: Number(data.get('count')) || 1,
       instructions: data.get('instructions').trim(),
@@ -942,7 +848,7 @@ const forms = {
     };
     const variants = Number(data.get('variants')) || 1;
     await act(t('act.send'), async () => {
-      const { sha, ids } = await createJobs(ctx.pid, base, variants, files);
+      const { sha, ids } = await createJobs(ctx.pid, base, variants);
       navigateAfter(ids.length === 1 ? link('p', ctx.pid, 'i', ids[0]) : link('p', ctx.pid, 'instances'));
       return sha;
     });
@@ -952,8 +858,6 @@ const forms = {
 
   async revise(form, data) {
     const ids = data.get('ids').split(',').filter(Boolean);
-    const files = filesOf(form);
-    if (!data.get('feedback').trim() && !files.length) return toast(t('att.needSomething'), 'error');
     const inst = await loadInstance(ctx.pid, ctx.iid);
     const r = inst.request;
     const base = {
@@ -964,13 +868,12 @@ const forms = {
       count: ids.length,
       instructions: r.instructions || '',
       feedback: data.get('feedback').trim(),
-      audio_language: data.get('audio_language'),
       skills: r.skills || [],
       context: r.context || {},
       parent: { instance: ctx.iid, candidates: ids },
     };
     await act(t('act.revise'), async () => {
-      const { sha, ids: created } = await createJobs(ctx.pid, base, 1, files);
+      const { sha, ids: created } = await createJobs(ctx.pid, base, 1);
       navigateAfter(link('p', ctx.pid, 'i', created[0]));
       return sha;
     });
@@ -1009,16 +912,15 @@ const forms = {
   async instruct(form, data) {
     const brief = data.get('brief').trim();
     const target = data.get('target');
-    const files = filesOf(form);
-    if (!brief && !files.length) return toast(t('att.needSomething'), 'error');
     if (!instructionFiles(ctx.pid).includes(target)) throw new Error(`Unknown instructions file: ${target}`);
+    const short = brief.replace(/\s+/g, ' ');
     const base = {
       type: 'instruct',
-      title: `${t('type.instruct')}: ${requestTitle(brief, files)}`,
-      brief, target, audio_language: data.get('audio_language'), instructions: '', skills: [], context: {}, parent: null,
+      title: `${t('type.instruct')}: ${short.length > 60 ? `${short.slice(0, 60)}…` : short}`,
+      brief, target, instructions: '', skills: [], context: {}, parent: null,
     };
     await act(t('act.send'), async () => {
-      const { sha, ids } = await createJobs(ctx.pid, base, 1, files);
+      const { sha, ids } = await createJobs(ctx.pid, base, 1);
       navigateAfter(link('p', ctx.pid, 'i', ids[0]));
       return sha;
     });
@@ -1052,14 +954,6 @@ const forms = {
     });
   },
 };
-
-/** A short title from the request text, or for a voice-only request "Voice request <date>". */
-function requestTitle(brief, files) {
-  const short = brief.replace(/\s+/g, ' ');
-  if (short) return short.length > 60 ? `${short.slice(0, 60)}…` : short;
-  const voice = files.some((f) => isAudio(f.name, f.type));
-  return t(voice ? 'att.voiceTitle' : 'att.filesTitle', { date: when(new Date().toISOString()) });
-}
 
 const dialogButtons = (primary) => html`<div class="row dialog-actions"><button class="primary">${primary}</button><button type="button" data-action="close-dialog">${t('cancel')}</button></div>`;
 
@@ -1187,72 +1081,9 @@ const actions = {
     const inst = await loadInstance(ctx.pid, ctx.iid);
     openDialog(html`<h2>${t('revise.title', { ids: ids.join(', ') })}</h2>
       <form data-form="revise" class="stack"><input type="hidden" name="ids" value="${ids.join(',')}">
-        <label>${t('revise.what')}<textarea name="feedback" rows="5" class="dev" placeholder="${t('revise.placeholder')}"></textarea></label>
+        <label>${t('revise.what')}<textarea name="feedback" rows="5" required class="dev" placeholder="${t('revise.placeholder')}"></textarea></label>
         <label>${t('f.metre')}${metreOptions(inst.request.chandas || '')}</label>
-        ${attachBox()}
         ${dialogButtons(t('gen.send'))}</form>`);
-  },
-
-  async record(el) {
-    if (recording) { stopRecording(); return; }
-    const form = el.closest('form');
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast(t('att.noMic'), 'error', 9000); return; }
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (e) {
-      toast(e?.name === 'NotAllowedError' ? t('att.micDenied') : `${t('att.noMic')} (${e?.message || e})`, 'error', 9000);
-      return;
-    }
-    const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'].find((m) => MediaRecorder.isTypeSupported(m));
-    const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-    const chunks = [];
-    recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-    recorder.onstop = () => {
-      stream.getTracks().forEach((tr) => tr.stop());
-      el.classList.remove('recording');
-      el.textContent = t('att.record');
-      const type = recorder.mimeType || mime || 'audio/webm';
-      const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
-      if (chunks.length && form.isConnected) addFiles(form, [new File(chunks, `voice-${stamp}.${ext}`, { type: type.split(';')[0] })]);
-    };
-    recorder.start(1000);
-    const started = Date.now();
-    el.classList.add('recording');
-    el.textContent = t('att.stop', { time: '0:00' });
-    form.dataset.dirty = '1';
-    recording = { recorder, timer: setInterval(() => { el.textContent = t('att.stop', { time: clock(Date.now() - started) }); }, 500) };
-  },
-
-  'remove-attachment'(el) {
-    const form = el.closest('form');
-    const items = pendingFiles.get(form) || [];
-    const [gone] = items.splice(Number(el.dataset.index), 1);
-    if (gone) URL.revokeObjectURL(gone.url);
-    renderAttachList(form);
-  },
-
-  async 'download-attachment'(el) {
-    const path = el.dataset.path;
-    const url = URL.createObjectURL(new Blob([await repo.blobBytes(snap.blobSha(path))]));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = path.split('/').pop();
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  },
-
-  async 'play-attachment'(el) {
-    const path = el.dataset.path;
-    const url = URL.createObjectURL(new Blob([await repo.blobBytes(snap.blobSha(path))]));
-    const audio = document.createElement('audio');
-    audio.controls = true;
-    audio.src = url;
-    el.replaceWith(audio);
-    audio.play().catch(() => {});
   },
 
   async 'restore-instructions'(el) {
@@ -1336,13 +1167,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('input', (e) => { const f = e.target.closest('form'); if (f) f.dataset.dirty = '1'; });
-document.addEventListener('change', (e) => {
-  if (e.target.name === 'cand') updateBulkBar();
-  if (e.target.matches('[data-attach-input]')) {
-    addFiles(e.target.closest('form'), [...e.target.files]);
-    e.target.value = '';
-  }
-});
+document.addEventListener('change', (e) => { if (e.target.name === 'cand') updateBulkBar(); });
 
 $('#lang-toggle').addEventListener('click', (e) => {
   setLang(e.currentTarget.dataset.lang);
