@@ -96,6 +96,13 @@ export function verseNumber(kavya, itemId) {
   return f ? numberSarga(f.sarga, f.sargaIndex).get(itemId) : '';
 }
 
+/** The section a heading belongs to: itself for a section, the nearest section above for a subsection. */
+export function sectionOf(sarga, headingId) {
+  const i = sarga.verses.findIndex((x) => x.id === headingId);
+  for (let j = i; j >= 0; j--) if (sarga.verses[j].kind === 'section') return sarga.verses[j].id;
+  return null;
+}
+
 /** Where to insert into a sarga so the item lands at the end of a heading's group (or of the sarga). */
 function endOfGroup(sarga, headingId) {
   if (!headingId) return sarga.verses.length;
@@ -135,6 +142,53 @@ export function addSarga(kavya, title) {
   const k = clone(kavya);
   k.sargas.push({ id: `s-${randomTag(4)}`, title, verses: [] });
   return k;
+}
+
+/**
+ * Create a new place for verses in one step, and return it as {kavya, sargaId, headingId} (the
+ * innermost new item, so the caller can select it):
+ * - kind "chapter": a new chapter at the end, with its first section (required) and optionally a
+ *   subsection inside that section;
+ * - kind "section": a section at the end of chapter `sargaId`, optionally with a subsection;
+ * - kind "subsection": a subsection at the end of section `sectionId` of chapter `sargaId`.
+ */
+export function addPlace(kavya, {
+  kind, sargaId = null, sectionId = null, chapterTitle = '', sectionTitle = '', subsectionTitle = '',
+  makeSargaId = () => `s-${randomTag(4)}`, makeHeadingId = newHeadingId,
+}) {
+  const k = clone(kavya);
+  const chapter = chapterTitle.trim();
+  const section = sectionTitle.trim();
+  const subsection = subsectionTitle.trim();
+  const heading = (hk, title) => ({ id: makeHeadingId(), kind: hk, title });
+  let sarga;
+  let at;
+  const items = [];
+  if (kind === 'chapter' || kind === 'section') {
+    if (kind === 'chapter' && !chapter) throw new Error('Give the new chapter a name.');
+    if (!section) throw new Error('Give the section a name.');
+    if (kind === 'chapter') {
+      sarga = { id: makeSargaId(), title: chapter, verses: [] };
+      k.sargas.push(sarga);
+    } else {
+      sarga = k.sargas.find((s) => s.id === sargaId);
+      if (!sarga) throw new Error('That chapter no longer exists; choose another.');
+    }
+    at = sarga.verses.length;
+    items.push(heading('section', section));
+    if (subsection) items.push(heading('subsection', subsection));
+  } else if (kind === 'subsection') {
+    sarga = k.sargas.find((s) => s.id === sargaId);
+    if (!sarga) throw new Error('That chapter no longer exists; choose another.');
+    if (sarga.verses.find((x) => x.id === sectionId)?.kind !== 'section') throw new Error('Choose the section the subsection belongs to.');
+    if (!subsection) throw new Error('Give the subsection a name.');
+    at = endOfGroup(sarga, sectionId);
+    items.push(heading('subsection', subsection));
+  } else {
+    throw new Error(`Unknown kind of place: ${kind}`);
+  }
+  sarga.verses.splice(at, 0, ...items);
+  return { kavya: k, sargaId: sarga.id, headingId: items[items.length - 1].id };
 }
 
 export function renameSarga(kavya, sargaId, title) {

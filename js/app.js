@@ -100,8 +100,11 @@ let busy = false;
 let pendingNav = null;
 /** Ask act() to go to this page once the write has finished. */
 const navigateAfter = (hash) => { pendingNav = hash; };
-/** Run a write, show progress, then reload the repository state and re-render. */
-async function act(label, fn) {
+/**
+ * Run a write, show progress, then reload the repository state and re-render. With `stay`, the page
+ * is not re-rendered (so nothing typed into it is lost): `stay` runs instead, to update what it must.
+ */
+async function act(label, fn, { stay = null } = {}) {
   if (busy) { toast(t('act.wait')); return; }
   busy = true;
   document.body.classList.add('busy');
@@ -111,6 +114,7 @@ async function act(label, fn) {
     snap = sha ? await repo.snapshot(sha) : await repo.latest();
     tst.remove();
     toast(t('act.done', { label }), 'ok', 2500);
+    if (stay) { await stay(); return; }
     closeDialog();
     const nav = pendingNav;
     pendingNav = null;
@@ -362,6 +366,79 @@ function targetOptions(kavya, selected) {
       })}`;
   });
 }
+/** The "where do the verses go" chooser, with a button to create a new chapter, section or subsection. */
+const placePicker = (kavya, selected) => html`<span class="with-new"><select name="target">${targetOptions(kavya, selected)}</select>
+  <button type="button" class="new-place" data-action="new-place" title="${t('place.newHint')}">${t('place.new')}</button></span>`;
+
+// ---------------------------------------------------------------- new chapter / section / subsection
+/** The picker the open "new place" form was opened from, and the kavya it was opened on. */
+let placeCtx = null;
+
+function placeForm(kavya, sargaId, sectionId) {
+  const kind = (k) => html`<label class="${k}"><input type="radio" name="kind" value="${k}" ${k === 'section' ? 'checked' : ''}> ${t(`place.${k}`)}</label>`;
+  return html`<h2>${t('place.title')}</h2>
+    <form data-form="new-place" class="stack">
+      <fieldset class="kinds"><legend>${t('place.what')}</legend>${['chapter', 'section', 'subsection'].map(kind)}</fieldset>
+      <label data-for="section subsection">${t('place.inChapter')}
+        <select name="sarga">${kavya.sargas.map((s, si) => html`<option value="${s.id}" ${s.id === sargaId ? 'selected' : ''}>${si + 1}. ${s.title}</option>`)}</select></label>
+      <label data-for="subsection" class="section-pick">${t('place.inSection')}<select name="section" data-selected="${sectionId || ''}"></select></label>
+      <p class="note no-sections" hidden>${t('place.noSections')}</p>
+      <label data-for="chapter">${t('place.chapterName')}<input name="chapterTitle" class="dev" autocomplete="off"></label>
+      <label data-for="chapter section">${t('place.sectionName')}<input name="sectionTitle" class="dev" autocomplete="off"></label>
+      <label data-for="chapter section subsection">${t('place.subsectionName')} <small data-for="chapter section">${t('place.optional')}</small>
+        <input name="subsectionTitle" class="dev" autocomplete="off"></label>
+      <p class="place-preview dev"></p>
+      <div class="row dialog-actions"><button class="primary">${t('place.create')}</button><button type="button" data-action="close-place">${t('cancel')}</button></div>
+    </form>`;
+}
+
+/** Show the fields the chosen kind needs, list the chosen chapter's sections, and preview the result. */
+function syncPlaceForm(form) {
+  const f = form.elements;
+  const kind = f.kind.value;
+  const kavya = placeCtx.kavya;
+  const si = kavya.sargas.findIndex((s) => s.id === f.sarga.value);
+  const sarga = kavya.sargas[si];
+  const sectionSel = f.section;
+  if (sarga && sectionSel.dataset.sarga !== sarga.id) {
+    const nums = M.numberSarga(sarga, si);
+    const keep = sectionSel.value || sectionSel.dataset.selected;
+    sectionSel.innerHTML = fmt(sarga.verses.filter((h) => h.kind === 'section')
+      .map((h) => html`<option value="${h.id}" ${h.id === keep ? 'selected' : ''}>${nums.get(h.id)} ${h.title}</option>`));
+    sectionSel.dataset.sarga = sarga.id;
+  }
+  const noSections = kind === 'subsection' && !sectionSel.options.length;
+  for (const el of form.querySelectorAll('[data-for]')) {
+    const on = el.dataset.for.split(' ').includes(kind) && !(noSections && el.classList.contains('section-pick'));
+    el.hidden = !on;
+    for (const input of el.querySelectorAll('input, select')) input.disabled = !on;
+  }
+  f.chapterTitle.required = kind === 'chapter';
+  f.sectionTitle.required = kind !== 'subsection';
+  f.subsectionTitle.required = kind === 'subsection';
+  form.querySelector('.no-sections').hidden = !noSections;
+  form.querySelector('button.primary').disabled = noSections;
+  // Preview: where the new place lands and the numbers it gets.
+  const preview = form.querySelector('.place-preview');
+  preview.textContent = '';
+  if (noSections) return;
+  try {
+    const name = (input) => input.value.trim() || '…';
+    const out = M.addPlace(kavya, {
+      kind, sargaId: f.sarga.value, sectionId: sectionSel.value,
+      chapterTitle: name(f.chapterTitle), sectionTitle: name(f.sectionTitle),
+      subsectionTitle: kind === 'subsection' ? name(f.subsectionTitle) : f.subsectionTitle.value,
+    });
+    const ni = out.kavya.sargas.findIndex((s) => s.id === out.sargaId);
+    const s = out.kavya.sargas[ni];
+    const nums = M.numberSarga(s, ni);
+    const sec = M.sectionOf(s, out.headingId);
+    const path = [`${ni + 1}. ${s.title}`, ...[sec, out.headingId !== sec ? out.headingId : null].filter(Boolean)
+      .map((id) => `${nums.get(id)} ${s.verses.find((x) => x.id === id).title}`)];
+    preview.textContent = t('place.preview', { path: path.join('  ›  ') });
+  } catch { /* incomplete form: no preview */ }
+}
+
 const parseTarget = (value = '') => {
   const [sargaId, headingId] = value.split('|');
   return { sargaId, headingId: headingId || null };
@@ -394,7 +471,7 @@ async function tabGenerate(project, kavya) {
       </div>
       <label>${t('gen.directions')}<textarea name="instructions" rows="3">${pr.instructions || ''}</textarea></label>
       <div class="grid2">
-        <label>${t('gen.sarga')}<select name="target">${targetOptions(kavya, targetSel)}</select></label>
+        <label>${t('gen.sarga')}${placePicker(kavya, targetSel)}</label>
         <label>${t('gen.extra')} <small>${t('gen.extraHint')}</small>
           <select name="extra"><option value="0" selected>0</option><option value="1">1</option><option value="2">2</option></select></label>
       </div>
@@ -579,7 +656,7 @@ async function viewInstance() {
     ${candidates?.summary ? html`<p class="summary">${candidates.summary}</p>` : ''}
     ${cands.length ? html`<form data-form="review" class="review">
         <div class="review-head">
-          <label class="target">${t('rev.target')} <select name="target">${targetOptions(kavya, target)}</select></label>
+          <label class="target">${t('rev.target')} ${placePicker(kavya, target)}</label>
           <span class="muted small">${countsText(counts)}</span>
           ${counts.pending ? html`<button type="button" data-action="select-all">${t('rev.selectAll')}</button>` : ''}
           ${counts.approved ? html`<button type="button" class="danger" data-action="retract-instance" data-iid="${ctx.iid}" data-n="${counts.approved}">${t('rev.retractAll', { n: counts.approved })}</button>` : ''}
@@ -983,6 +1060,29 @@ const forms = {
     });
   },
 
+  async 'new-place'(form, data) {
+    const spec = {
+      kind: data.get('kind'), sargaId: data.get('sarga'), sectionId: data.get('section'),
+      chapterTitle: data.get('chapterTitle') || '', sectionTitle: data.get('sectionTitle') || '', subsectionTitle: data.get('subsectionTitle') || '',
+    };
+    const names = [spec.chapterTitle, spec.sectionTitle, spec.subsectionTitle].map((x) => x.trim()).filter(Boolean);
+    const select = placeCtx?.select;
+    let made = null;
+    await act(t('act.addPlace'), () => repo.commit(`studio: add ${spec.kind} ${names.map((x) => `"${x}"`).join(' › ')}`, async (s) => {
+      made = M.addPlace(await s.json(M.paths.kavya(ctx.pid)), spec);
+      return [{ path: M.paths.kavya(ctx.pid), json: made.kavya }];
+    }), {
+      async stay() {
+        $('#place-dialog').close();
+        if (!select?.isConnected) { await render(); return; }
+        // Refill the chooser it was opened from and select the new place; the rest of the page stays as typed.
+        select.innerHTML = fmt(targetOptions(await snap.json(M.paths.kavya(ctx.pid)), `${made.sargaId}|${made.headingId}`));
+        if (select.form) select.form.dataset.dirty = '1';
+        select.focus();
+      },
+    });
+  },
+
   async 'edit-verse'(form, data) {
     const id = data.get('verse');
     const text = data.get('text').replace(/\r\n/g, '\n').trim();
@@ -1022,6 +1122,21 @@ const actions = {
     render();
   },
   'close-dialog': () => closeDialog(),
+  'close-place': () => $('#place-dialog').close(),
+
+  async 'new-place'(el) {
+    const select = el.closest('.with-new')?.querySelector('select');
+    const kavya = await snap.json(M.paths.kavya(ctx.pid), M.emptyKavya(ctx.pid));
+    placeCtx = { select, kavya };
+    // Start from the place already chosen in the picker, so its chapter and section are preselected.
+    const { sargaId, headingId } = parseTarget(select?.value);
+    const sarga = kavya.sargas.find((s) => s.id === sargaId) || kavya.sargas[kavya.sargas.length - 1];
+    const d = $('#place-dialog');
+    d.innerHTML = fmt(placeForm(kavya, sarga?.id, sarga && headingId ? M.sectionOf(sarga, headingId) : null));
+    d.showModal();
+    syncPlaceForm(d.querySelector('form'));
+    d.querySelector('input[name=kind]:checked').focus();
+  },
   'hide-menu': () => hideMenu(),
   'verse-menu': (el) => { const r = el.getBoundingClientRect(); showMenu(verseMenu(el.dataset.verse), r.left, r.bottom); },
   'heading-menu': (el) => { const r = el.getBoundingClientRect(); showMenu(headingMenu(el.dataset.heading), r.left, r.bottom); },
@@ -1082,7 +1197,7 @@ const actions = {
     const kavya = await snap.json(M.paths.kavya(ctx.pid));
     openDialog(html`<h2>${t('move.title')}</h2>
       <form data-form="move-to-sarga" class="stack"><input type="hidden" name="verse" value="${el.dataset.verse}">
-        <select name="target">${targetOptions(kavya, '')}</select>
+        ${placePicker(kavya, '')}
         ${dialogButtons(t('move.go'))}</form>`);
   },
 
@@ -1253,8 +1368,16 @@ document.addEventListener('submit', (e) => {
   Promise.resolve(forms[form.dataset.form](form, new FormData(form), e.submitter)).catch((err) => toast(explain(err), 'error', 9000));
 });
 
-document.addEventListener('input', (e) => { const f = e.target.closest('form'); if (f) f.dataset.dirty = '1'; });
-document.addEventListener('change', (e) => { if (e.target.name === 'cand') updateBulkBar(); });
+document.addEventListener('input', (e) => {
+  const f = e.target.closest('form');
+  if (f) f.dataset.dirty = '1';
+  if (f?.dataset.form === 'new-place') syncPlaceForm(f);
+});
+document.addEventListener('change', (e) => {
+  if (e.target.name === 'cand') updateBulkBar();
+  const f = e.target.closest('form[data-form=new-place]');
+  if (f) syncPlaceForm(f);
+});
 
 $('#lang-toggle').addEventListener('click', (e) => {
   setLang(e.currentTarget.dataset.lang);
@@ -1267,7 +1390,7 @@ $('#banner-refresh').addEventListener('click', async () => { snap = await repo.l
 
 // Poll for changes (Claude finishing, other people's edits). Never re-render under someone's typing.
 function isEditing() {
-  return $('#dialog').open || !$('#menu').hidden || busy || !!document.querySelector('form[data-dirty]');
+  return $('#dialog').open || $('#place-dialog').open || !$('#menu').hidden || busy || !!document.querySelector('form[data-dirty]');
 }
 setInterval(async () => {
   if (!repo || !snap || document.hidden || busy) return;
