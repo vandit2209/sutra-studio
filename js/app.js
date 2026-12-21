@@ -216,7 +216,8 @@ async function loadInstance(pid, iid, { full = false } = {}) {
     snap.json(f('review.json'), {}),
     full ? snap.text(f('notes.md')) : null,
   ]);
-  return { iid, request, status, candidates, review, notes, state: M.displayState(status) };
+  const named = Boolean(request.title?.trim() || candidates?.title?.trim());
+  return { iid, request, status, candidates, review, notes, state: M.displayState(status), title: M.jobTitle(request, candidates), named };
 }
 
 async function loadInstances(pid) {
@@ -457,13 +458,13 @@ async function tabGenerate(project, kavya) {
   const pr = parent?.request || {};
   const enabled = new Set(parent ? pr.skills || [] : project.default_skills || []);
   const targetSel = contextTarget(kavya, pr.context);
-  const parentLink = html`<a href="${link('p', ctx.pid, 'i', parentId || '')}">${pr.title || parentId}</a>`;
+  const parentLink = html`<a href="${link('p', ctx.pid, 'i', parentId || '')}">${parent?.title || parentId}</a>`;
   return html`<section class="panel narrow">
     <h2>${t('gen.title')}</h2>
     ${parent ? html`<p class="note">${th('gen.continuing', { link: parentLink })}</p>` : ''}
     <form data-form="generate" class="stack">
       <input type="hidden" name="parent" value="${parentId || ''}">
-      <label>${t('gen.shortTitle')}<input name="title" required value="${parent ? `${pr.title || ''} ${t('gen.continued')}` : ''}" placeholder="e.g. गुरुवन्दना"></label>
+      <label>${t('gen.shortTitle')} <small>${t('gen.titleHint')}</small><input name="title" value="${parent?.named ? `${parent.title} ${t('gen.continued')}` : ''}" placeholder="e.g. गुरुवन्दना"></label>
       <label>${t('gen.subject')}<textarea name="brief" rows="3" required>${pr.brief || ''}</textarea></label>
       <div class="grid2">
         <label>${t('gen.metre')}${metreOptions(pr.chandas || '')}</label>
@@ -497,13 +498,14 @@ const countsText = (c) => t('inst.counts', { a: c.approved, r: c.rejected, p: c.
 async function tabInstances() {
   const instances = await loadInstances(ctx.pid);
   if (!instances.length) return html`<p class="muted">${t('inst.none')} <a href="${link('p', ctx.pid, 'generate')}">${t('inst.start')}</a>.</p>`;
-  const cols = { created: t('inst.created'), title: t('inst.title'), type: t('f.type'), status: t('f.status'), review: t('inst.review') };
+  const cols = { title: t('inst.title'), created: t('inst.created'), type: t('f.type'), status: t('f.status'), review: t('inst.review') };
   return html`<table class="list responsive">
     <thead><tr>${Object.values(cols).map((c) => html`<th>${c}</th>`)}</tr></thead>
     <tbody>${instances.map((i) => {
       const c = M.reviewCounts(i.candidates, i.review);
       return html`<tr>
-        <td data-label="${cols.title}" class="title-cell"><a href="${link('p', ctx.pid, 'i', i.iid)}" class="dev">${i.request.title || i.iid}</a>
+        <td data-label="${cols.title}" class="title-cell"><a href="${link('p', ctx.pid, 'i', i.iid)}" class="dev ${i.named ? '' : 'unnamed'}">${i.title || i.iid}</a>
+          ${!i.named && ['queued', 'running', 'stuck'].includes(i.state) ? html`<br><small class="muted">${t('inst.naming')}</small>` : ''}
           ${i.request.group ? html`<br><small class="muted">${t('inst.group', { g: i.request.group.slice(-4) })}</small>` : ''}</td>
         <td data-label="${cols.created}">${when(i.request.created_at)} <small class="muted">${i.request.created_by || ''}</small></td>
         <td data-label="${cols.type}">${typeName(i.request.type)}</td>
@@ -623,7 +625,7 @@ async function viewInstance() {
   const stuck = ['stuck', 'failed', 'unknown'].includes(inst.state) || (inst.state === 'queued' && !issue);
   const related = followUps.length || siblings.length ? html`<p>
     ${siblings.length ? html`${t('inst.variants')} ${siblings.map((i) => html`<a href="${link('p', ctx.pid, 'i', i.iid)}">${i.iid.slice(-4)}</a> `)}` : ''}
-    ${followUps.length ? html`${t('inst.followUps')} ${followUps.map((i) => html`<a href="${link('p', ctx.pid, 'i', i.iid)}">${i.request.title || i.iid}</a> `)}` : ''}
+    ${followUps.length ? html`${t('inst.followUps')} ${followUps.map((i) => html`<a href="${link('p', ctx.pid, 'i', i.iid)}">${i.title || i.iid}</a> `)}` : ''}
   </p>` : '';
 
   const candidateCards = cands.map((c) => {
@@ -647,7 +649,8 @@ async function viewInstance() {
   const counts = M.reviewCounts(candidates, review);
   return html`${projectHeader({ ...project, id: ctx.pid }, 'instances')}
     <section class="panel">
-      <h2 class="dev">${r.title || ctx.iid}</h2>
+      <h2 class="dev">${inst.title || ctx.iid}</h2>
+      ${!inst.named && ['queued', 'running', 'stuck'].includes(inst.state) ? html`<p class="muted small">${t('inst.naming')}</p>` : ''}
       ${meta}
       ${stuck ? html`<p class="note">${t('inst.stuck')} <button data-action="ring" data-iid="${ctx.iid}">${t('inst.ring')}</button></p>` : ''}
       ${related}
@@ -842,7 +845,7 @@ async function showOrigin(verseId) {
   const parent = inst?.request.parent?.instance;
   openDialog(html`<h2>${t('origin.title', { n: M.verseNumber(kavya, verseId) })}</h2>
     ${inst ? html`<dl class="meta">
-        <dt>${t('origin.instance')}</dt><dd class="dev">${inst.request.title || o.instance} <small class="muted">(${typeName(inst.request.type)})</small></dd>
+        <dt>${t('origin.instance')}</dt><dd class="dev">${inst.title || o.instance} <small class="muted">(${typeName(inst.request.type)})</small></dd>
         ${inst.request.brief ? html`<dt>${t('f.subject')}</dt><dd class="dev">${inst.request.brief}</dd>` : ''}
         ${inst.request.instructions ? html`<dt>${t('f.directions')}</dt><dd class="dev">${inst.request.instructions}</dd>` : ''}
         <dt>${t('origin.candidate')}</dt><dd>${o.candidate}${cand?.revises ? ` ${t('origin.revisionOf', { id: cand.revises })}` : ''}</dd>
@@ -866,7 +869,7 @@ async function createJobs(pid, base, variants = 1) {
     ...base, id: M.newInstanceId(), project: pid, created_at: at, created_by: me(),
   }));
   if (variants > 1) reqs.forEach((r) => { r.group = reqs[0].id; });
-  const label = `studio: request ${base.type}${variants > 1 ? ` ×${variants}` : ''} — ${base.title}`;
+  const label = `studio: request ${base.type}${variants > 1 ? ` ×${variants}` : ''} — ${base.title || M.jobTitle(base)}`;
   const sha = await repo.commit(label, () => reqs.flatMap((r) => [
     { path: M.paths.file(pid, r.id, 'request.json'), json: r },
     { path: M.paths.file(pid, r.id, 'status.json'), json: { state: 'queued', updated_at: at, message: '' } },
@@ -880,7 +883,7 @@ async function ringDoorbell(pid, r) {
     await repo.ensureLabel(M.JOB_LABEL);
     await repo.createIssue(M.issueTitle(r.type, pid, r.id),
       `Sutra Studio job: \`projects/${pid}/instances/${r.id}/request.json\`\n\n`
-      + `**${r.title || ''}**\n\n${r.brief || r.feedback || r.source || ''}\n\n`
+      + `${r.title ? `**${r.title}**\n\n` : ''}${r.brief || r.feedback || r.source || ''}\n\n`
       + `_Opened by Sutra Studio for ${r.created_by}. The Claude routine picks this up automatically; `
       + 'it closes this issue when done._', [M.JOB_LABEL]);
     issuesCache = null;
@@ -996,7 +999,7 @@ const forms = {
     const r = inst.request;
     const base = {
       type: 'revise',
-      title: `${r.title || ctx.iid}: revision`,
+      title: `${inst.title || ctx.iid}: revision`,
       brief: r.brief || '',
       chandas: data.get('chandas').trim() || r.chandas || '',
       count: ids.length,

@@ -202,6 +202,7 @@ export const DICT = {
     'gen.title': 'New generation',
     'gen.continuing': 'Continuing in the context of {link}: Claude will read that instance (its request, candidates and your decisions) first.',
     'gen.shortTitle': 'Short title',
+    'gen.titleHint': '(optional: leave it empty and Claude will name it)',
     'gen.continued': '(continued)',
     'gen.subject': 'Subject / प्रसंग',
     'gen.metre': 'Metre / छन्दः',
@@ -232,6 +233,7 @@ export const DICT = {
     'inst.followUps': 'Follow-ups:',
     'inst.continue': 'Continue in this context →',
     'inst.noCands': 'No candidates yet.',
+    'inst.naming': 'Claude will give this a short title.',
     'inst.notes': "Claude's notes",
 
     'rev.target': 'Approved verses go to',
@@ -501,6 +503,7 @@ export const DICT = {
     'gen.title': 'નવી રચના',
     'gen.continuing': '{link} ના સંદર્ભમાં આગળ: Claude પહેલાં તે રચના-પ્રયાસ (વિનંતી, સૂચિત શ્લોકો અને તમારા નિર્ણયો) વાંચશે.',
     'gen.shortTitle': 'ટૂંકું શીર્ષક',
+    'gen.titleHint': '(વૈકલ્પિક: ખાલી રાખશો તો Claude નામ આપશે)',
     'gen.continued': '(આગળ)',
     'gen.subject': 'વિષય / પ્રસંગ',
     'gen.metre': 'છંદ',
@@ -531,6 +534,7 @@ export const DICT = {
     'inst.followUps': 'આગળના પ્રયાસો:',
     'inst.continue': 'આ સંદર્ભમાં આગળ વધો →',
     'inst.noCands': 'હજી કોઈ સૂચિત શ્લોક નથી.',
+    'inst.naming': 'Claude આને ટૂંકું શીર્ષક આપશે.',
     'inst.notes': 'Claude ની નોંધો',
 
     'rev.target': 'મંજૂર શ્લોકો આ સર્ગમાં જશે',

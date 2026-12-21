@@ -325,6 +325,17 @@ export function displayState(status, now = Date.now(), stuckAfterMs = 10 * 60 * 
   return state;
 }
 
+/**
+ * Title shown for a job: the one given when it was requested, else the one Claude gave it in
+ * candidates.json, else the start of its subject (while Claude has not named it yet).
+ */
+export function jobTitle(request, candidates, max = 60) {
+  const named = (request?.title || '').trim() || (candidates?.title || '').trim();
+  if (named) return named;
+  const brief = (request?.brief || '').replace(/\s+/g, ' ').trim();
+  return brief.length > max ? `${brief.slice(0, max)}…` : brief;
+}
+
 export function reviewCounts(candidates, review) {
   const counts = { total: 0, approved: 0, rejected: 0, pending: 0 };
   for (const c of candidates?.candidates || []) {
