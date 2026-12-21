@@ -217,7 +217,7 @@ async function loadInstance(pid, iid, { full = false } = {}) {
     full ? snap.text(f('notes.md')) : null,
   ]);
   const named = Boolean(request.title?.trim() || candidates?.title?.trim());
-  return { iid, request, status, candidates, review, notes, state: M.displayState(status), title: M.jobTitle(request, candidates), named };
+  return { iid, request, status, candidates, review, notes, state: M.displayState(status), title: M.jobTitle(request, candidates), named, progress: M.progress(candidates) };
 }
 
 async function loadInstances(pid) {
@@ -468,7 +468,7 @@ async function tabGenerate(project, kavya) {
       <label>${t('gen.subject')}<textarea name="brief" rows="3" required>${pr.brief || ''}</textarea></label>
       <div class="grid2">
         <label>${t('gen.metre')}${metreOptions(pr.chandas || '')}</label>
-        <label>${t('gen.count')} <small>${t('gen.countHint')}</small><input name="count" type="number" inputmode="numeric" min="0" max="50" value="${pr.count ?? 5}"></label>
+        <label>${t('gen.count')} <small>${t('gen.countHint')}</small><input name="count" type="number" inputmode="numeric" min="0" step="1" value="${pr.count ?? 5}"></label>
       </div>
       <label>${t('gen.directions')}<textarea name="instructions" rows="3">${pr.instructions || ''}</textarea></label>
       <div class="grid2">
@@ -509,7 +509,8 @@ async function tabInstances() {
           ${i.request.group ? html`<br><small class="muted">${t('inst.group', { g: i.request.group.slice(-4) })}</small>` : ''}</td>
         <td data-label="${cols.created}">${when(i.request.created_at)} <small class="muted">${i.request.created_by || ''}</small></td>
         <td data-label="${cols.type}">${typeName(i.request.type)}</td>
-        <td data-label="${cols.status}">${stateBadge(i.state, i.request.type)}</td>
+        <td data-label="${cols.status}">${stateBadge(i.state, i.request.type)}
+          ${i.progress?.partial ? html` <small class="muted">${t('inst.progressShort', { n: i.progress.written, total: i.progress.total })}</small>` : ''}</td>
         <td data-label="${cols.review}">${c.total ? countsText(c) : ''}</td>
       </tr>`;
     })}</tbody></table>`;
@@ -585,6 +586,17 @@ function decideButtons(c, st, where, verseId) {
     ${revise}</footer>`;
 }
 
+/** A long job written in batches: how far Claude has got, and a way to have it finish if it stopped. */
+function progressNote(inst, stuck) {
+  const p = inst.progress;
+  if (!p?.partial) return '';
+  const vars = { n: p.written, total: p.total };
+  if (stuck || inst.state === 'done') {
+    return html`<p class="note">${t('inst.stopped', vars)} <button class="primary" data-action="ring" data-iid="${inst.iid}">${t('inst.finish')}</button></p>`;
+  }
+  return html`<p class="note">${t(inst.state === 'running' ? 'inst.writing' : 'inst.resuming', vars)}</p>`;
+}
+
 async function viewInstance() {
   const { project, kavya } = await loadProject(ctx.pid);
   const inst = await loadInstance(ctx.pid, ctx.iid, { full: true });
@@ -652,7 +664,8 @@ async function viewInstance() {
       <h2 class="dev">${inst.title || ctx.iid}</h2>
       ${!inst.named && ['queued', 'running', 'stuck'].includes(inst.state) ? html`<p class="muted small">${t('inst.naming')}</p>` : ''}
       ${meta}
-      ${stuck ? html`<p class="note">${t('inst.stuck')} <button data-action="ring" data-iid="${ctx.iid}">${t('inst.ring')}</button></p>` : ''}
+      ${progressNote(inst, stuck)}
+      ${stuck && !inst.progress?.partial ? html`<p class="note">${t('inst.stuck')} <button data-action="ring" data-iid="${ctx.iid}">${t('inst.ring')}</button></p>` : ''}
       ${related}
       ${verseJob ? html`<p><a class="button" href="${link('p', ctx.pid, 'generate')}?parent=${ctx.iid}">${t('inst.continue')}</a></p>` : ''}
     </section>
@@ -977,7 +990,7 @@ const forms = {
       title: data.get('title').trim(),
       brief: data.get('brief').trim(),
       chandas: data.get('chandas').trim(),
-      count: Math.max(0, Math.min(50, parseInt(data.get('count'), 10) || 0)), // 0 = Claude decides how many
+      count: Math.max(0, parseInt(data.get('count'), 10) || 0), // 0 = Claude decides how many; no upper limit
       instructions: data.get('instructions').trim(),
       skills: data.getAll('skill'),
       context: { sarga: target.sargaId, section: target.headingId, include_kavya: data.get('include_kavya') === 'on' },

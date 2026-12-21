@@ -336,6 +336,17 @@ export function jobTitle(request, candidates, max = 60) {
   return brief.length > max ? `${brief.slice(0, max)}…` : brief;
 }
 
+/**
+ * How far a long job has got: {written, total, partial} when Claude wrote a plan (it works in
+ * batches), else null. `partial` means fewer verses are written than planned.
+ */
+export function progress(candidates) {
+  const total = Number(candidates?.plan?.total);
+  if (!Number.isFinite(total) || total <= 0) return null;
+  const written = (candidates.candidates || []).length;
+  return { written, total, partial: written < total };
+}
+
 export function reviewCounts(candidates, review) {
   const counts = { total: 0, approved: 0, rejected: 0, pending: 0 };
   for (const c of candidates?.candidates || []) {
