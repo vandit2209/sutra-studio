@@ -161,7 +161,7 @@ async function render() {
   hideMenu();
   $('#who').textContent = cfg.name ? `${cfg.name} · ${repo?.fullName || ''}` : '';
   if (!repo && parts[0] !== 'settings' && location.hash.length > 2) sessionStorage.setItem(RETURN_KEY, location.hash);
-  if (!repo || parts[0] === 'settings') { app.innerHTML = fmt(viewSettings()); return; }
+  if (!repo || parts[0] === 'settings') { app.innerHTML = fmt(viewSettings()); paintPdf(); return; }
   try {
     if (!snap) {
       app.innerHTML = fmt(html`<p class="muted">${t('loading')}</p>`);
@@ -180,6 +180,7 @@ async function render() {
     hideMenu();
     app.innerHTML = fmt(view);
     document.body.classList.remove('has-bulkbar');
+    paintPdf();
     synced();
     $('#banner').hidden = true;
     // Scroll to a candidate (?c=) or a chapter/section/verse (?at=) once per address, not on every refresh.
@@ -304,7 +305,9 @@ function projectHeader(project, active) {
 }
 
 async function viewProject() {
+  const page = ctx;
   const { project, kavya } = await loadProject(ctx.pid);
+  if (page.tab === 'kavya') Object.assign(page, { project, kavya });
   const body = {
     kavya: () => tabKavya(kavya),
     generate: () => tabGenerate(project, kavya),
@@ -332,7 +335,8 @@ function tabKavya(kavya) {
     return html`<section class="sarga" id="sarga-${s.id}">
     <h2 class="dev">${s.title}
       <button class="icon" title="${t('kavya.rename')}" aria-label="${t('kavya.rename')}" data-action="rename-sarga" data-sarga="${s.id}">✎</button>
-      <button class="icon" title="${t('share.copy')}" aria-label="${t('share.copy')}" data-action="copy-link" data-at="${s.id}">🔗</button></h2>
+      <button class="icon" title="${t('share.copy')}" aria-label="${t('share.copy')}" data-action="copy-link" data-at="${s.id}">🔗</button>
+      ${hasVerses ? html`<button class="icon" title="${t('pdf.of')}" aria-label="${t('pdf.of')}" data-action="pdf-of" data-at="${s.id}">📄</button>` : ''}</h2>
     ${s.verses.map((v) => (M.isHeading(v) ? headingRow(v, nums.get(v.id)) : html`<article class="verse" id="verse-${v.id}" tabindex="0" data-verse="${v.id}" data-origin="${v.origin?.instance || ''}">
         <div class="num">${nums.get(v.id)}</div>
         <div class="text dev">${v.text}</div>
@@ -348,6 +352,132 @@ function tabKavya(kavya) {
   return html`<p class="muted hint">${t('kavya.hint')}</p>
     ${sargas}
     <p><button data-action="add-sarga">${t('kavya.addSarga')}</button></p>`;
+}
+
+// ---------------------------------------------------------------- PDF / copy of a range of verses
+/**
+ * The range being chosen: { from, to, awaitingEnd, small }, or null when the panel is closed. The panel
+ * is not a dialog: the verses stay readable and scrollable behind it, and tapping them sets the range.
+ */
+let pick = null;
+
+/** Show the floating button or the panel for the page now on screen, and mark the range in the text. */
+function paintPdf() {
+  const kavya = ctx.kavya;
+  clearPrint();
+  if (!kavya) pick = null;
+  const all = kavya ? M.flatVerses(kavya) : [];
+  if (pick) { // a refresh may have removed a chosen verse
+    const has = (id) => all.some((v) => v.id === id);
+    if (!has(pick.from) || !has(pick.to)) pick = null;
+  }
+  const fab = $('#pdf-fab');
+  fab.hidden = !all.length || !!pick;
+  fab.title = t('pdf.open');
+  fab.setAttribute('aria-label', t('pdf.open'));
+  document.body.classList.toggle('picking', !!pick);
+  const panel = $('#pdf-panel');
+  panel.hidden = !pick;
+  const a = pick ? all.findIndex((v) => v.id === pick.from) : -1;
+  const b = pick ? all.findIndex((v) => v.id === pick.to) : -1;
+  all.forEach((v, i) => {
+    const el = document.getElementById(`verse-${v.id}`);
+    el?.classList.toggle('in-range', !!pick && i >= a && i <= b);
+    el?.classList.toggle('range-start', !!pick && i === a);
+    el?.classList.toggle('range-end', !!pick && i === b);
+  });
+  if (!pick) { panel.innerHTML = ''; return; }
+  document.body.style.setProperty('--range-start', JSON.stringify(t('pdf.start')));
+  document.body.style.setProperty('--range-end', JSON.stringify(t('pdf.end')));
+  const focused = panel.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  panel.setAttribute('aria-label', t('pdf.title'));
+  panel.classList.toggle('small', !!pick.small);
+  panel.innerHTML = fmt(pdfPanel(kavya, all, a, b));
+  if (focused) panel.querySelector(`[data-key="${focused}"]`)?.focus();
+  document.body.style.setProperty('--panel-h', `${panel.offsetHeight}px`);
+}
+
+function pdfPanel(kavya, all, a, b) {
+  const n = b - a + 1;
+  const same = (r) => r && r.from === pick.from && r.to === pick.to;
+  // Chapters, sections and subsections that hold verses, and the one the range equals now (if any).
+  const groups = [{ id: '', label: t('pdf.whole') }];
+  kavya.sargas.forEach((s, si) => {
+    const nums = M.numberSarga(s, si);
+    groups.push({ id: s.id, label: `${si + 1}. ${s.title}` });
+    for (const h of s.verses.filter(M.isHeading)) {
+      groups.push({ id: h.id, label: `${'\u00a0'.repeat(h.kind === 'subsection' ? 8 : 4)}${nums.get(h.id)} ${h.title}` });
+    }
+  });
+  const usable = groups.map((g) => ({ ...g, range: M.groupRange(kavya, g.id) })).filter((g) => g.range);
+  const chosen = usable.find((g) => g.id === pick.group && same(g.range)) || usable.find((g) => same(g.range));
+  const verseSelect = (key, selected) => html`<select data-pdf="${key}" data-key="${key}">${M.rangeContent(kavya, all[0].id, all[all.length - 1].id).map((s) => html`<optgroup label="${s.title}">${s.items.map((v) => (v.kind === 'verse'
+    ? html`<option value="${v.id}" ${v.id === selected ? 'selected' : ''}>${v.number}  ${v.text.split('\n')[0]}</option>`
+    : ''))}</optgroup>`)}</select>`;
+  const icon = (action, key, label, sign, extra = '') => html`<button type="button" class="icon" data-action="${action}" data-key="${key}" ${extra} title="${label}" aria-label="${label}">${sign}</button>`;
+  return html`<div class="pdf-head">
+      <p class="pdf-status" aria-live="polite"><b>${n === 1 ? all[a].number : t('pdf.range', { from: all[a].number, to: all[b].number })}</b> · ${t('pdf.count', { n })}</p>
+      ${icon('pdf-size', 'size', t(pick.small ? 'pdf.more' : 'pdf.less'), pick.small ? '▴' : '▾')}
+      ${icon('pdf-close', 'close', t('pdf.close'), '✕')}
+    </div>
+    <p class="pdf-hint">${t(pick.awaitingEnd ? 'pdf.hintEnd' : 'pdf.hintStart')}</p>
+    <div class="pdf-fields">
+      <label class="pdf-what">${t('pdf.what')}<select data-pdf="group" data-key="group">
+        ${chosen ? '' : html`<option value="-" selected>${t('pdf.custom')}</option>`}
+        ${usable.map((g) => html`<option value="${g.id}" ${g === chosen ? 'selected' : ''}>${g.label}</option>`)}</select></label>
+      <label>${t('pdf.from')}<span class="with-new">${verseSelect('from', pick.from)}${icon('pdf-show', 'show-from', t('pdf.showFrom'), '👁', raw('data-end="from"'))}</span></label>
+      <label>${t('pdf.to')}<span class="with-new">${verseSelect('to', pick.to)}${icon('pdf-show', 'show-to', t('pdf.showTo'), '👁', raw('data-end="to"'))}</span></label>
+    </div>
+    <div class="pdf-actions"><button type="button" data-action="pdf-copy" data-key="copy">${t('pdf.copy')}</button>
+      <button type="button" class="primary" data-action="pdf-make" data-key="make">${t('pdf.make')}</button></div>`;
+}
+
+/** Take a whole chapter, section or subsection, a single verse, or ('') the whole work. */
+function pickGroup(id) {
+  const range = ctx.kavya && M.groupRange(ctx.kavya, id);
+  if (!range) { toast(t('pdf.empty')); return; }
+  if (!pick) document.fonts?.load('600 1em "Noto Serif Devanagari"', 'अ'); // the PDF's headings need it
+  pick = { ...range, group: id, awaitingEnd: false, small: pick?.small };
+  paintPdf();
+}
+
+/** A tap on a verse: the first sets a new start, the second the end (in either direction). */
+function pickVerse(id) {
+  const order = M.flatVerses(ctx.kavya).map((v) => v.id);
+  if (pick.awaitingEnd) {
+    const [from, to] = [pick.from, id].sort((x, y) => order.indexOf(x) - order.indexOf(y));
+    Object.assign(pick, { from, to, group: null, awaitingEnd: false });
+  } else Object.assign(pick, { from: id, to: id, group: null, awaitingEnd: true });
+  paintPdf();
+}
+
+/** A choice in the panel's From / To lists. The other end follows if the range would be reversed. */
+function pickEnd(end, id) {
+  const order = M.flatVerses(ctx.kavya).map((v) => v.id);
+  Object.assign(pick, { [end]: id, group: null, awaitingEnd: false });
+  if (order.indexOf(pick.from) > order.indexOf(pick.to)) pick[end === 'from' ? 'to' : 'from'] = id;
+  paintPdf();
+  showVerse(id);
+}
+const showVerse = (id) => document.getElementById(`verse-${id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+
+/** The section (or else chapter) of the first verse now on screen: where the reader is. */
+function groupOnScreen() {
+  const top = $('.top').getBoundingClientRect().bottom;
+  const verses = [...document.querySelectorAll('.verse')];
+  const id = (verses.find((el) => el.getBoundingClientRect().bottom > top + 20) || verses[verses.length - 1])?.dataset.verse;
+  const f = id && M.findVerse(ctx.kavya, id);
+  return f ? M.sectionOf(f.sarga, id) || f.sarga.id : '';
+}
+
+const printDoc = (project, chapters) => html`<h1>${project.title}</h1>
+  ${chapters.map((s) => html`<section><h2>${s.title}</h2>${s.items.map((v) => (v.kind === 'verse'
+    ? html`<div class="p-verse"><div class="p-text">${v.text}</div><div class="p-num">${v.number}</div></div>`
+    : v.kind === 'section' ? html`<h3>${v.number} ${v.title}</h3>` : html`<h4>${v.number} ${v.title}</h4>`))}</section>`)}`;
+/** Forget the last printed range, so that the browser's own print command prints the page again. */
+function clearPrint() {
+  document.body.classList.remove('print-range');
+  $('#print').innerHTML = '';
 }
 
 function metreOptions(selected = '') {
@@ -813,6 +943,7 @@ const verseMenu = (id) => html`
     <button data-action="add-heading" data-kind="section" data-before="${id}">${t('menu.sectionHere')}</button>
     <button data-action="add-heading" data-kind="subsection" data-before="${id}">${t('menu.subsectionHere')}</button>
     <button data-action="copy-link" data-at="${id}">${t('share.copyVerse')}</button>
+    <button data-action="pdf-of" data-at="${id}">${t('pdf.of')}</button>
     <button data-action="unapprove" data-verse="${id}" class="danger">${t('menu.unapprove')}</button>
     ${retractItem(id)}`;
 /** "Retract all N verses from this request", when the verse came from a request that gave more than one. */
@@ -824,6 +955,7 @@ function retractItem(verseId) {
 const headingMenu = (id) => html`
     <button data-action="rename-heading" data-heading="${id}">${t('menu.renameHeading')}</button>
     <button data-action="copy-link" data-at="${id}">${t('share.copy')}</button>
+    <button data-action="pdf-of" data-at="${id}">${t('pdf.of')}</button>
     <button data-action="move-verse" data-verse="${id}" data-delta="-1">${t('menu.up')}</button>
     <button data-action="move-verse" data-verse="${id}" data-delta="1">${t('menu.down')}</button>
     <button data-action="delete-heading" data-heading="${id}" class="danger">${t('menu.deleteHeading')}</button>`;
@@ -1274,6 +1406,34 @@ const actions = {
         ${dialogButtons(t('gen.send'))}</form>`);
   },
 
+  'pdf-open': () => pickGroup(groupOnScreen()),
+  'pdf-of': (el) => { hideMenu(); pickGroup(el.dataset.at); },
+  'pdf-close': () => { pick = null; paintPdf(); },
+  'pdf-size': () => { pick.small = !pick.small; paintPdf(); },
+  'pdf-show': (el) => showVerse(pick[el.dataset.end]),
+  async 'pdf-copy'() {
+    const { from, to } = pick;
+    const n = document.querySelectorAll('.verse.in-range').length;
+    try {
+      await navigator.clipboard.writeText(M.rangeText(ctx.kavya, from, to));
+      toast(t('pdf.copied', { n }), 'ok');
+    } catch { toast(t('pdf.copyFailed'), 'error'); }
+  },
+  /** The browser's print engine writes the PDF: it is the only one here that shapes Devanagari correctly. */
+  'pdf-make'() {
+    if (typeof window.print !== 'function') { toast(t('pdf.noPrint'), 'error'); return; }
+    const chapters = M.rangeContent(ctx.kavya, pick.from, pick.to);
+    const items = chapters.flatMap((s) => s.items).filter((v) => v.kind === 'verse');
+    const [a, b] = [items[0].number, items[items.length - 1].number];
+    $('#print').innerHTML = fmt(printDoc(ctx.project, chapters));
+    document.body.classList.add('print-range');
+    toast(t('pdf.saveHint'), 'info', 6000);
+    const title = document.title;
+    document.title = `${ctx.project.title} ${a === b ? a : `${a}-${b}`}`; // browsers offer this as the file name
+    window.addEventListener('afterprint', () => { document.title = title; }, { once: true });
+    window.print();
+  },
+
   async 'copy-link'(el) {
     hideMenu();
     const url = shareUrl(el.dataset.at);
@@ -1354,6 +1514,15 @@ const actions = {
 document.addEventListener('click', (e) => {
   const menu = $('#menu');
   if (!menu.hidden && !menu.contains(e.target) && !e.target.closest('[data-action=verse-menu], [data-action=heading-menu]')) hideMenu();
+  if (pick && ctx.kavya && !e.target.closest('button, a')) {
+    const item = e.target.closest('.verse, .heading, .sarga > h2');
+    if (item) {
+      if (!window.getSelection().isCollapsed) return; // selecting text by dragging, not a tap
+      if (item.dataset.verse) pickVerse(item.dataset.verse);
+      else pickGroup(item.dataset.heading || item.parentElement.id.replace('sarga-', ''));
+      return;
+    }
+  }
   const card = e.target.closest('.candidate[data-cand]');
   if (card && !e.target.closest('button, a, input, label, select, summary') && !e.target.closest('dialog')) { tapCandidate(card); return; }
   const el = e.target.closest('[data-action]');
@@ -1364,7 +1533,7 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('contextmenu', (e) => {
   const item = e.target.closest('.verse, .heading');
-  if (!item) return;
+  if (!item || pick) return;
   e.preventDefault();
   const x = e.clientX || item.getBoundingClientRect().left;
   const y = e.clientY || item.getBoundingClientRect().bottom;
@@ -1373,6 +1542,7 @@ document.addEventListener('contextmenu', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') hideMenu();
+  if (e.key === 'Enter' && pick && e.target.matches?.('.verse, .heading')) { e.preventDefault(); e.target.click(); }
   if (e.key === 'Enter' && e.target.matches?.('.candidate[data-cand]')) { e.preventDefault(); tapCandidate(e.target); }
 });
 
@@ -1391,6 +1561,10 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.name === 'cand') updateBulkBar();
+  const { pdf } = e.target.dataset;
+  if (pdf && pick && ctx.kavya) {
+    if (pdf === 'group') { pickGroup(e.target.value); showVerse(pick.from); } else pickEnd(pdf, e.target.value);
+  }
   const f = e.target.closest('form[data-form=new-place]');
   if (f) syncPlaceForm(f);
 });
@@ -1406,7 +1580,7 @@ $('#banner-refresh').addEventListener('click', async () => { snap = await repo.l
 
 // Poll for changes (Claude finishing, other people's edits). Never re-render under someone's typing.
 function isEditing() {
-  return $('#dialog').open || $('#place-dialog').open || !$('#menu').hidden || busy || !!document.querySelector('form[data-dirty]');
+  return $('#dialog').open || $('#place-dialog').open || !$('#menu').hidden || busy || !!pick || !!document.querySelector('form[data-dirty]');
 }
 setInterval(async () => {
   if (!repo || !snap || document.hidden || busy) return;

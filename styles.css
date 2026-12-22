@@ -252,6 +252,60 @@ dialog .path { overflow-wrap: anywhere; }
 .place-preview { margin: 0; color: var(--accent); font-size: 1.02rem; }
 .place-preview:empty { display: none; }
 
+/* PDF: the floating button, the range panel (the verses stay readable behind it), the marked range */
+.pdf-fab {
+  position: fixed; z-index: 10; right: max(1.25rem, env(safe-area-inset-right)); bottom: max(1.25rem, env(safe-area-inset-bottom));
+  background: var(--accent); color: var(--accent-ink); border-color: var(--accent); border-radius: 999px;
+  padding: 0.75rem 1.2rem; font-weight: 600; font-size: 1rem; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+.pdf-fab:hover { filter: brightness(1.1); }
+.pdf-panel {
+  position: fixed; z-index: 15; left: 50%; transform: translateX(-50%); bottom: max(1rem, env(safe-area-inset-bottom));
+  width: min(820px, calc(100vw - 2rem)); background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--accent);
+  border-radius: 12px; padding: 0.6rem 1rem 0.8rem; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+}
+.pdf-head { display: flex; align-items: center; gap: 0.25rem; }
+.pdf-status { flex: 1; margin: 0; font-size: 1.05rem; }
+.pdf-hint { margin: 0 0 0.5rem; color: var(--muted); font-size: 0.88rem; }
+.pdf-fields { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.6rem; }
+.pdf-fields label { min-width: 0; }
+.pdf-fields select { width: 100%; font-family: var(--dev); text-overflow: ellipsis; }
+.pdf-actions { display: flex; gap: 0.6rem; justify-content: flex-end; margin-top: 0.7rem; }
+.pdf-panel.small .pdf-hint, .pdf-panel.small .pdf-fields { display: none; }
+body.picking main { padding-bottom: calc(var(--panel-h, 14rem) + 3rem); }
+body.picking .verse, body.picking .heading, body.picking .sarga > h2 { cursor: pointer; }
+body.picking .verse .more, body.picking .heading .more, body.picking .sarga h2 .icon, body.picking .sarga-tools { visibility: hidden; }
+.verse.in-range { background: #fbe9d3; border-radius: 0; box-shadow: inset 4px 0 0 var(--accent); }
+.verse.range-start { border-radius: 6px 6px 0 0; }
+.verse.range-end { border-radius: 0 0 6px 6px; }
+.verse.range-start.range-end { border-radius: 6px; }
+.verse.range-start .num::after, .verse.range-end .num::after {
+  display: block; width: fit-content; margin-left: auto; padding: 0 0.45rem; border-radius: 999px;
+  background: var(--accent); color: var(--accent-ink); font-size: 0.72rem; font-weight: 600; content: var(--range-start);
+}
+.verse.range-end .num::after { content: var(--range-end); }
+.verse.range-start.range-end .num::after { content: '✓'; }
+
+#print { display: none; }
+@page {
+  size: A4; margin: 18mm 18mm 20mm;
+  @bottom-center { content: counter(page); font-size: 9pt; color: #6b7080; }
+}
+@media print {
+  :root { background: #fff; }
+  body.print-range > :not(#print) { display: none !important; }
+  body.print-range > #print { display: block; font-family: var(--dev); color: #000; }
+  #print h1, #print h2 { text-align: center; }
+  #print h1 { font-size: 20pt; margin: 0 0 6mm; }
+  #print h2 { font-size: 16pt; margin: 8mm 0 5mm; }
+  #print h3 { font-size: 13.5pt; margin: 7mm 0 3mm; }
+  #print h4 { font-size: 12pt; margin: 5mm 0 3mm; }
+  #print h1, #print h2, #print h3, #print h4 { break-after: avoid; }
+  .p-verse { display: grid; grid-template-columns: 1fr 18mm; align-items: end; break-inside: avoid; margin: 0 0 5mm 8mm; }
+  .p-text { white-space: pre-line; font-size: 13pt; line-height: 1.75; }
+  .p-num { text-align: right; font-size: 9pt; color: #555; padding-bottom: 1.5mm; }
+}
+
 #toasts { position: fixed; bottom: 1rem; right: 1rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 30; max-width: min(440px, 92vw); pointer-events: none; }
 .toast { background: var(--ink); color: #fff; padding: 0.6rem 0.9rem; border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2); }
 .toast.ok { background: var(--ok); }
@@ -299,6 +353,13 @@ dialog .path { overflow-wrap: anywhere; }
   .bulkbar { left: 0.5rem; right: 0.5rem; transform: none; bottom: max(0.5rem, env(safe-area-inset-bottom)); max-width: none; }
   .bulkbar .count { flex-basis: 100%; text-align: center; }
   .bulkbar button { flex: 1 1 auto; }
+
+  .pdf-panel { left: 0; transform: none; bottom: 0; width: 100%; border-radius: 14px 14px 0 0; padding: 0.4rem 0.75rem calc(0.6rem + env(safe-area-inset-bottom)); }
+  .pdf-fields { grid-template-columns: 1fr 1fr; gap: 0.4rem 0.6rem; }
+  .pdf-fields .pdf-what { grid-column: 1 / -1; }
+  .pdf-fields .icon { min-width: 32px; padding: 0; }
+  .pdf-actions { margin-top: 0.5rem; }
+  .pdf-actions button { flex: 1 1 auto; }
 
   /* The instances table becomes a list of cards. */
   table.responsive, table.responsive tbody, table.responsive tr, table.responsive td { display: block; width: 100%; }

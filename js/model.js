@@ -114,6 +114,65 @@ function endOfGroup(sarga, headingId) {
   return j;
 }
 
+// ---------------------------------------------------------------- ranges of verses (PDF and copy)
+/** Every verse of the kavya in reading order (no headings): [{ id, number, text }]. */
+export function flatVerses(kavya) {
+  return kavya.sargas.flatMap((s, si) => {
+    const nums = numberSarga(s, si);
+    return s.verses.filter((v) => !isHeading(v)).map((v) => ({ id: v.id, number: nums.get(v.id), text: v.text }));
+  });
+}
+
+/**
+ * First and last verse of a chapter, section, subsection or single verse, as {from, to} verse ids;
+ * without an id, of the whole kavya. Null when it no longer exists or holds no verses.
+ */
+export function groupRange(kavya, id = null) {
+  let items;
+  if (!id) items = kavya.sargas.flatMap((s) => s.verses);
+  else {
+    const sarga = kavya.sargas.find((s) => s.id === id);
+    const f = sarga ? null : findVerse(kavya, id);
+    if (sarga) items = sarga.verses;
+    else if (!f) return null;
+    else if (isHeading(f.verse)) items = f.sarga.verses.slice(f.verseIndex, endOfGroup(f.sarga, id));
+    else items = [f.verse];
+  }
+  const verses = items.filter((v) => !isHeading(v));
+  return verses.length ? { from: verses[0].id, to: verses[verses.length - 1].id } : null;
+}
+
+/**
+ * What a range of verses contains, in order: [{ id, title, items: [{ kind, id, number, title | text }] }],
+ * one entry per chapter. Chapters and headings appear when at least one of their verses is in the range.
+ * The two ends may be given in either order; the result is empty if one of them no longer exists.
+ */
+export function rangeContent(kavya, from, to) {
+  const order = flatVerses(kavya).map((v) => v.id);
+  const [a, b] = [order.indexOf(from), order.indexOf(to)].sort((x, y) => x - y);
+  if (a < 0) return [];
+  const chosen = new Set(order.slice(a, b + 1));
+  return kavya.sargas.map((s, si) => {
+    const nums = numberSarga(s, si);
+    const items = s.verses.filter((v, i) => (isHeading(v)
+      ? s.verses.slice(i, endOfGroup(s, v.id)).some((x) => chosen.has(x.id))
+      : chosen.has(v.id)));
+    return {
+      id: s.id, title: s.title,
+      items: items.map((v) => (isHeading(v)
+        ? { kind: v.kind, id: v.id, number: nums.get(v.id), title: v.title }
+        : { kind: 'verse', id: v.id, number: nums.get(v.id), text: v.text })),
+    };
+  }).filter((s) => s.items.length);
+}
+
+/** A range as plain text for the clipboard: chapter and heading titles, then each verse with its number. */
+export function rangeText(kavya, from, to) {
+  return rangeContent(kavya, from, to)
+    .flatMap((s) => [s.title, ...s.items.map((v) => (v.kind === 'verse' ? `${v.text}\n(${v.number})` : `${v.number} ${v.title}`))])
+    .join('\n\n');
+}
+
 /** Add a section or subsection heading: before `beforeId` if given, otherwise at the end of the sarga. */
 export function addHeading(kavya, sargaId, { kind, title, beforeId = null, makeId = newHeadingId }) {
   if (!HEADING_KINDS.includes(kind)) throw new Error(`Unknown heading kind: ${kind}`);
