@@ -791,7 +791,8 @@ async function viewInstance() {
     ${r.type === 'study' && r.auto ? html`<dt>${t('auto.chosen')}</dt><dd>${inst.choice
     ? html`<span class="dev">${inst.choice.work || ''}${inst.choice.passage ? `, ${inst.choice.passage}` : ''}</span>
         ${(inst.choice.aspects || []).length ? html`<br><small>${(inst.choice.aspects || []).map((n) => t(`aspect.${n}`)).join(', ')}</small>` : ''}
-        ${inst.choice.why ? html`<br><small class="muted">${inst.choice.why}</small>` : ''}`
+        ${inst.choice.why ? html`<br><small class="muted">${inst.choice.why}</small>` : ''}
+        ${(inst.choice.signals || []).length ? html`<ul class="signals">${inst.choice.signals.map((x) => html`<li class="dev">${x}</li>`)}</ul>` : ''}`
     : html`<span class="muted">${t('auto.choosing')}</span>`}</dd>` : ''}
     ${r.parent ? html`<dt>${t('f.context')}</dt><dd>${th('f.continues', { link: parentLink })}
        ${r.parent.candidates?.length ? t('f.candidates', { ids: r.parent.candidates.join(', ') }) : ''}</dd>` : ''}
@@ -994,18 +995,22 @@ async function loadCoverage(kavis) {
 }
 
 async function tabKavis() {
-  const [kavis, jobs, settings, compare] = await Promise.all([loadKavis(), studyJobs(), snap.json('kavis/auto.json', {}), snap.text('kavis/COMPARE.md')]);
+  const [kavis, jobs, settings, compare, focus] = await Promise.all([
+    loadKavis(), studyJobs(), snap.json('kavis/auto.json', {}), snap.text('kavis/COMPARE.md'), snap.text('kavis/FOCUS.md'),
+  ]);
+  const hasContent = (md) => Boolean(md) && md.split(/^## /m).slice(1).some((sec) => !/Not studied yet/.test(sec));
   const coverage = await loadCoverage(kavis);
   const lastAuto = jobs.find((i) => i.request.auto);
   const running = jobs.find((i) => i.request.auto && (i.state === 'queued' || i.state === 'running'));
   const every = settings.enabled ? Number(settings.every_hours) || 0 : 0;
   const next = M.nextAutoRun(settings, lastAuto?.request.created_at);
-  const compared = Boolean(compare) && compare.split(/^## /m).slice(1).some((sec) => !/Not studied yet/.test(sec));
+  const compared = hasContent(compare);
   return html`<section class="panel auto-panel">
       <div class="row spread"><h2>${t('auto.title')}</h2>
         <button class="primary" data-action="learn-now" ${running ? 'disabled' : ''}>${t('auto.learnNow')}</button></div>
       <p>${every ? t('auto.on', { every: t(`auto.every.${every}`) }) : t('auto.off')}
-        ${next ? html`<br><small class="muted">${t('auto.next', { when: when(next) })}</small>` : ''}</p>
+        ${next ? html`<br><small class="muted">${t('auto.next', { when: when(next) })}</small>` : ''}
+        ${every ? html`<br><small class="muted">${t('auto.signal')}</small>` : ''}</p>
       ${running ? html`<p class="note">${t('auto.running')} <a href="${link('p', running.pid, 'i', running.iid)}">${running.title || t('auto.pending')}</a></p>` : ''}
       <form data-form="auto-settings" class="row">
         <label class="inline">${t('auto.how')}
@@ -1014,6 +1019,8 @@ async function tabKavis() {
       </form>
       <p class="muted small">${t('auto.explain')}</p>
     </section>
+    <details class="panel focus" ${hasContent(focus) ? 'open' : ''}><summary>${t('kavi.focus')}</summary>
+      <p class="muted small">${t('kavi.focusHint')}</p><div class="md">${mdLite(focus || '')}</div></details>
     <section class="panel">
       <h2>${t('kavi.grid')}</h2>
       ${coverageGrid(kavis, coverage)}
