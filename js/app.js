@@ -172,6 +172,7 @@ async function render() {
       ctx.pid = parts[1];
       if (!snap.has(M.paths.project(ctx.pid))) view = html`<p>${t('err.notFound')} <a href="#/">${t('err.allProjects')}</a></p>`;
       else if (parts[2] === 'i' && parts[3]) { ctx.iid = parts[3]; view = await viewInstance(); }
+      else if (parts[2] === 'kavis' && parts[3]) { ctx.tab = 'kavis'; ctx.kavi = parts[3]; view = await viewProject(); }
       else { ctx.tab = parts[2] || 'kavya'; view = await viewProject(); }
     } else {
       view = await viewHome();
@@ -294,7 +295,7 @@ async function viewHome() {
   </section>`;
 }
 
-const TABS = ['kavya', 'generate', 'instances', 'sources', 'skills', 'instructions', 'history'];
+const TABS = ['kavya', 'generate', 'instances', 'sources', 'kavis', 'skills', 'instructions', 'history'];
 
 function projectHeader(project, active) {
   return html`<header class="project-head">
@@ -313,6 +314,7 @@ async function viewProject() {
     generate: () => tabGenerate(project, kavya),
     instances: () => tabInstances(),
     sources: () => tabSources(),
+    kavis: () => (ctx.kavi ? viewKavi(ctx.kavi) : tabKavis()),
     skills: () => tabSkills(project),
     instructions: () => tabInstructions(),
     history: () => tabHistory(),
@@ -582,7 +584,7 @@ function contextTarget(kavya, context) {
 }
 
 async function tabGenerate(project, kavya) {
-  const skills = await loadSkills();
+  const [skills, kavis] = await Promise.all([loadSkills(), loadKavis()]);
   const parentId = ctx.query.get('parent');
   const parent = parentId ? await loadInstance(ctx.pid, parentId) : null;
   const pr = parent?.request || {};
@@ -607,6 +609,11 @@ async function tabGenerate(project, kavya) {
           <select name="extra"><option value="0" selected>0</option><option value="1">1</option><option value="2">2</option></select></label>
       </div>
       <label class="check"><input type="checkbox" name="include_kavya" ${pr.context?.include_kavya === false ? '' : 'checked'}> ${t('gen.includeKavya')}</label>
+      ${kavis.length ? html`<fieldset class="kavi-pick"><legend>${t('gen.kavis')}</legend>
+        <p class="muted small">${t('gen.kavisHint')}</p>
+        ${kavis.map((k) => html`<label class="check"><input type="checkbox" name="kavi" value="${k.id}" ${(pr.kavis || []).includes(k.id) ? 'checked' : ''}>
+          <span><span class="dev">${k.name}</span> <small class="muted">${k.name_en}${k.studied ? '' : ` · ${t('kavi.notStudiedShort')}`}</small></span></label>`)}
+      </fieldset>` : ''}
       <fieldset><legend>${t('gen.skills')}</legend>
         ${skills.length ? skills.map((s) => html`<label class="check" title="${s.description}"><input type="checkbox" name="skill" value="${s.dir}" ${enabled.has(s.dir) ? 'checked' : ''}> <span>${s.name}
           <small class="muted">${s.description}</small></span></label>`) : html`<p class="muted">${t('gen.noSkills')}</p>`}
@@ -675,6 +682,7 @@ async function showCandidate(cid) {
     ${check?.ok === false ? html`<p class="problems"><b>${t('cand.metreBad')}</b></p><ul class="problems">${(check.problems || []).map((p) => html`<li>${p}</li>`)}</ul>` : ''}
     ${check?.ok === true ? html`<p class="muted small">${t('cand.metreOk')}</p>` : ''}
     ${fieldsList(c.fields)}
+    ${c.influences ? html`<h3>${t('cand.influences')}</h3><p class="dev">${c.influences}</p>` : ''}
     ${c.notes ? html`<h3>${t('origin.note')}</h3><p>${c.notes}</p>` : ''}
     ${c.revises ? html`<p class="muted">${th('rev.revises', { link: html`<a href="${link('p', ctx.pid, 'i', revInst)}?c=${revCand || ''}" data-action="close-dialog">${c.revises}</a>` })}</p>` : ''}
     ${decideButtons(c, st, where, rv?.verse)}
@@ -746,6 +754,21 @@ async function viewInstance() {
     const [before, after, current] = await Promise.all([snap.text(f('instructions.before.md')), snap.text(f('instructions.after.md')), snap.text(r.target)]);
     if (after != null) changes = instructChanges(ctx.iid, before || '', after, current);
   }
+  let kavi = null;
+  if (r.type === 'study' && r.kavi) {
+    kavi = await snap.json(M.kaviPaths.meta(r.kavi), { id: r.kavi, name: r.kavi });
+    if (inst.state === 'done') {
+      const f = (name) => M.paths.file(ctx.pid, ctx.iid, name);
+      const [before, after, current] = await Promise.all([snap.text(f('profile.before.md')), snap.text(f('profile.after.md')), snap.text(M.kaviPaths.profile(r.kavi))]);
+      if (after != null) {
+        changes = instructChanges(ctx.iid, before || '', after, current, {
+          title: t('study.changes'), restore: 'restore-profile', more: link('p', ctx.pid, 'kavis', r.kavi), moreLabel: t('study.open', { name: kavi.name }),
+        });
+      }
+    }
+  }
+  const kaviNames = (ids) => Promise.all(ids.map(async (id) => (await snap.json(M.kaviPaths.meta(id), null))?.name || id));
+  const styleModels = r.kavis?.length ? (await kaviNames(r.kavis)).join(', ') : '';
 
   const meta = html`<dl class="meta">
     <dt>${t('f.type')}</dt><dd>${typeName(r.type)}</dd>
@@ -757,6 +780,9 @@ async function viewInstance() {
     ${r.feedback ? html`<dt>${t('f.feedback')}</dt><dd class="dev">${r.feedback}</dd>` : ''}
     ${r.source ? html`<dt>${t('f.source')}</dt><dd>${r.source} ${r.pages ? t('f.pages', { p: r.pages }) : ''}</dd>` : ''}
     ${r.skills?.length ? html`<dt>${t('f.skills')}</dt><dd>${r.skills.join(', ')}</dd>` : ''}
+    ${styleModels ? html`<dt>${t('gen.kavis')}</dt><dd class="dev">${styleModels}</dd>` : ''}
+    ${kavi ? html`<dt>${t('f.kavi')}</dt><dd><a class="dev" href="${link('p', ctx.pid, 'kavis', kavi.id)}">${kavi.name}</a> <small class="muted">${kavi.name_en || ''}</small></dd>` : ''}
+    ${r.work ? html`<dt>${t('f.work')}</dt><dd class="dev">${r.work}</dd>` : ''}
     ${r.parent ? html`<dt>${t('f.context')}</dt><dd>${th('f.continues', { link: parentLink })}
        ${r.parent.candidates?.length ? t('f.candidates', { ids: r.parent.candidates.join(', ') }) : ''}</dd>` : ''}
     <dt>${t('f.requested')}</dt><dd>${t('f.byWhen', { when: when(r.created_at), who: r.created_by || '?' })}</dd>
@@ -775,7 +801,7 @@ async function viewInstance() {
     const st = rv?.state || 'pending';
     const where = rv?.verse ? M.verseNumber(kavya, rv.verse) : '';
     const bad = c.chandas_check?.ok === false;
-    const details = c.notes || bad || c.revises || Object.keys(c.fields || {}).length;
+    const details = c.notes || c.influences || bad || c.revises || Object.keys(c.fields || {}).length;
     return html`<article class="candidate ${st} ${focus === c.id ? 'focus' : ''} ${bad ? 'metre-bad' : ''}" id="cand-${c.id}" data-cand="${c.id}" tabindex="0">
       <header>
         <label class="pick"><input type="checkbox" name="cand" value="${c.id}" ${st === 'approved' ? 'disabled' : ''}> <b>${c.id}</b></label>
@@ -823,10 +849,14 @@ async function viewInstance() {
 }
 
 /** Transcribe jobs still waiting or running, in every project (the shared library belongs to all). */
-async function activeIngests() {
+/** Every job of every project, each with its `pid` (the shared library and the poets belong to all). */
+async function allInstances() {
   const pids = snap.dirs('projects').filter((pid) => snap.has(M.paths.project(pid)));
-  const all = (await Promise.all(pids.map(async (pid) => (await loadInstances(pid)).map((i) => ({ ...i, pid }))))).flat();
-  return all.filter((i) => i.request.type === 'ingest' && (i.state === 'queued' || i.state === 'running'));
+  return (await Promise.all(pids.map(async (pid) => (await loadInstances(pid)).map((i) => ({ ...i, pid }))))).flat();
+}
+
+async function activeIngests() {
+  return (await allInstances()).filter((i) => i.request.type === 'ingest' && (i.state === 'queued' || i.state === 'running'));
 }
 
 /** How far a source book is transcribed, and which pages jobs in progress are working on. */
@@ -876,6 +906,116 @@ async function tabSources() {
     <h2>${t('src.shared')}</h2>
     ${shared.length ? html`<ul class="files">${shared.map(row)}</ul>` : html`<p class="muted">${t('src.empty')}</p>`}
   </section>`;
+}
+
+// ---------------------------------------------------------------- kavis: style studies of the great poets
+/** Every poet in kavis/, with its study list and whether its style guide has any content yet. */
+async function loadKavis() {
+  const ids = snap.dirs('kavis').filter((id) => snap.has(M.kaviPaths.meta(id)));
+  const kavis = await Promise.all(ids.map(async (id) => {
+    const [meta, studies, profile] = await Promise.all([
+      snap.json(M.kaviPaths.meta(id), {}), snap.json(M.kaviPaths.studies(id), []), snap.text(M.kaviPaths.profile(id)),
+    ]);
+    const studied = Boolean(profile) && /^## /m.test(profile) && profile.split(/^## /m).slice(1).some((sec) => !/Not studied yet/.test(sec));
+    return { id, name: id, name_en: '', works: [], note: '', ...meta, studies: Array.isArray(studies) ? studies : [], studied };
+  }));
+  // In the order the owner's instructions name them (kavi.json `order`); poets added later come last.
+  return kavis.sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999) || String(a.name_en).localeCompare(String(b.name_en)));
+}
+
+/** A little Markdown, enough for the style guides: headings, quotes, lists, paragraphs, _italic_ and **bold**. */
+function mdLite(text) {
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])_(.+?)_(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  const out = [];
+  let list = false;
+  for (const line of String(text || '').replace(/\r\n/g, '\n').split('\n')) {
+    const m = /^(#{1,4})\s+(.*)$/.exec(line);
+    const li = /^\s*[-*]\s+(.*)$/.exec(line);
+    if (!li && list) { out.push('</ul>'); list = false; }
+    if (m) out.push(`<h${m[1].length + 1}>${inline(m[2])}</h${m[1].length + 1}>`);
+    else if (li) { if (!list) { out.push('<ul>'); list = true; } out.push(`<li>${inline(li[1])}</li>`); }
+    else if (/^>\s?/.test(line)) out.push(`<blockquote>${inline(line.replace(/^>\s?/, ''))}</blockquote>`);
+    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  if (list) out.push('</ul>');
+  return raw(out.join('\n'));
+}
+
+const studyBadge = (st) => {
+  if (st?.state === 'done') return html`<a class="badge done" href="${link('p', st.pid, 'i', st.iid)}">✓ ${t('study.done', { when: when(st.at) })}</a>`;
+  if (st?.state === 'active') return html`<a class="badge running" href="${link('p', st.pid, 'i', st.iid)}">${t('study.active')}</a>`;
+  return html`<span class="badge">${t('study.todo')}</span>`;
+};
+
+async function tabKavis() {
+  const [kavis, instances] = await Promise.all([loadKavis(), allInstances()]);
+  const cards = kavis.map((k) => {
+    const status = M.studyStatus(k.id, k.studies, instances);
+    const done = [...status.values()].filter((s) => s.state === 'done').length;
+    const active = [...status.values()].filter((s) => s.state === 'active').length;
+    return html`<a class="card kavi-card" href="${link('p', ctx.pid, 'kavis', k.id)}">
+      <h2 class="dev">${k.name}</h2>
+      <p class="muted">${k.name_en}${k.tradition ? ` · ${t(`kavi.tradition.${k.tradition}`)}` : ''}</p>
+      <p class="dev small">${k.works.join(' · ')}</p>
+      <p>${t('kavi.studiesDone', { n: done, total: k.studies.length })}
+        ${active ? html`<span class="badge running">${t('kavi.studying', { n: active })}</span>` : ''}</p>
+    </a>`;
+  });
+  return html`<p class="muted hint">${t('kavi.intro')}</p>
+    <div class="cards">${cards.length ? cards : html`<p class="muted">${t('kavi.none')}</p>`}</div>
+    <section class="panel narrow">
+      <h2>${t('kavi.add')}</h2>
+      <form data-form="add-kavi" class="stack">
+        <label>${t('kavi.name')} <small>${t('kavi.nameHint')}</small><input name="name" required class="dev" placeholder="e.g. हरिचन्द्रः"></label>
+        <label>${t('kavi.nameEn')}<input name="name_en" required placeholder="e.g. Haricandra"></label>
+        <label>${t('kavi.works')} <small>${t('kavi.worksHint')}</small><input name="works" class="dev" placeholder="e.g. धर्मशर्माभ्युदयम्"></label>
+        <label>${t('kavi.tradition')}<select name="tradition"><option value="classical">${t('kavi.tradition.classical')}</option><option value="jain">${t('kavi.tradition.jain')}</option></select></label>
+        <button class="primary">${t('kavi.addButton')}</button>
+      </form>
+    </section>`;
+}
+
+async function viewKavi(id) {
+  const kavis = await loadKavis();
+  const k = kavis.find((x) => x.id === id);
+  if (!k) return html`<p>${t('err.notFound')} <a href="${link('p', ctx.pid, 'kavis')}">${t('tab.kavis')}</a></p>`;
+  const [instances, profile, examples, sources, log] = await Promise.all([
+    allInstances(), snap.text(M.kaviPaths.profile(id)), snap.text(M.kaviPaths.examples(id)), snap.text(M.kaviPaths.sources(id)), snap.text(M.kaviPaths.log(id)),
+  ]);
+  const status = M.studyStatus(id, k.studies, instances);
+  const next = M.nextStudy(k.studies, status);
+  const rows = k.studies.map((s) => {
+    const st = status.get(s.id);
+    return html`<li class="study ${st.state}">
+      <div><b class="dev">${s.work}</b><br><span>${s.theme}</span></div>
+      <div class="study-side">${studyBadge(st)}
+        ${st.state === 'active' ? '' : html`<button data-action="study" data-kavi="${id}" data-study="${s.id}">${t(st.state === 'done' ? 'study.again' : 'study.start')}</button>`}</div>
+    </li>`;
+  });
+  return html`<p class="crumbs"><a href="${link('p', ctx.pid, 'kavis')}">${t('tab.kavis')}</a> /</p>
+    <section class="panel">
+      <h2 class="dev">${k.name} <small class="muted">${k.name_en}</small></h2>
+      <p class="dev">${k.works.join(' · ')}</p>
+      ${k.note ? html`<p class="note">${k.note}</p>` : ''}
+    </section>
+    <section class="panel">
+      <div class="row spread"><h2>${t('study.list')}</h2>
+        ${next ? html`<button class="primary" data-action="study" data-kavi="${id}" data-study="${next.id}">${t('study.next')}</button>` : ''}</div>
+      <ul class="studies">${rows}</ul>
+      <details class="add-study"><summary>${t('study.add')}</summary>
+        <form data-form="add-study" class="stack"><input type="hidden" name="kavi" value="${id}">
+          <label>${t('study.work')} <small>${t('study.workHint')}</small><input name="work" required class="dev"></label>
+          <label>${t('study.theme')} <small>${t('study.themeHint')}</small><textarea name="theme" rows="2" required></textarea></label>
+          <button class="primary">${t('study.addButton')}</button>
+        </form></details>
+    </section>
+    <section class="panel style-guide">
+      <h2>${t('kavi.profile')}</h2>
+      <div class="md">${mdLite(profile || '')}</div>
+    </section>
+    <details class="panel"><summary>${t('kavi.examples')}</summary><div class="md">${mdLite(examples || '')}</div></details>
+    <details class="panel"><summary>${t('kavi.sources')}</summary><div class="md">${mdLite(sources || '')}</div></details>
+    <details class="panel"><summary>${t('kavi.log')}</summary><div class="md">${mdLite(log || '')}</div></details>`;
 }
 
 /** The book the open transcribe dialog is about (from transcriptState). */
@@ -984,8 +1124,9 @@ async function tabInstructions() {
   </section>`;
 }
 
-/** Before/after comparison of an instruct job, with a button to restore the earlier version. */
-function instructChanges(iid, before, after, current) {
+/** Before/after comparison of an instruct (or study) job, with a button to restore the earlier version. */
+function instructChanges(iid, before, after, current, opts = {}) {
+  const { title = t('inst.changes'), restore = 'restore-instructions', more = link('p', ctx.pid, 'instructions'), moreLabel = t('inst.moreChanges') } = opts;
   const diff = M.lineDiff(before, after);
   const changed = diff.some((d) => d.op !== ' ');
   const rows = M.collapseDiff(diff, 3).map((d) => (d.op === '…'
@@ -993,11 +1134,11 @@ function instructChanges(iid, before, after, current) {
     : html`<div class="d ${d.op === '+' ? 'add' : d.op === '-' ? 'del' : 'ctx'}"><span class="sign">${d.op}</span><span class="line">${d.text || ' '}</span></div>`));
   const restorable = changed && normText(current) !== normText(before);
   return html`<section class="panel">
-    <h2>${t('inst.changes')}</h2>
+    <h2>${title}</h2>
     ${changed ? html`<div class="diff dev">${rows}</div>` : html`<p>${t('inst.noChange')}</p>`}
     <div class="row">
-      ${restorable ? html`<button data-action="restore-instructions" data-iid="${iid}">${t('inst.restore')}</button>` : ''}
-      <a class="button" href="${link('p', ctx.pid, 'instructions')}">${t('inst.moreChanges')}</a>
+      ${restorable ? html`<button data-action="${restore}" data-iid="${iid}">${t('inst.restore')}</button>` : ''}
+      <a class="button" href="${more}">${moreLabel}</a>
     </div>
   </section>`;
 }
@@ -1207,6 +1348,7 @@ const forms = {
       count: Math.max(0, parseInt(data.get('count'), 10) || 0), // 0 = Claude decides how many; no upper limit
       instructions: data.get('instructions').trim(),
       skills: data.getAll('skill'),
+      kavis: data.getAll('kavi'),
       context: { sarga: target.sargaId, section: target.headingId, include_kavya: data.get('include_kavya') === 'on' },
       parent: parent ? { instance: parent, candidates: [] } : null,
     };
@@ -1325,6 +1467,50 @@ const forms = {
     const { sargaId, headingId } = parseTarget(data.get('target'));
     await act(t('act.move'), () => repo.commit(`studio: move verse ${id}`, async (s) =>
       [{ path: M.paths.kavya(ctx.pid), json: M.moveVerseToSarga(await s.json(M.paths.kavya(ctx.pid)), id, sargaId, headingId) }]));
+  },
+
+  async study(form, data) {
+    const kaviId = data.get('kavi');
+    const studyId = data.get('study');
+    const [meta, studies] = await Promise.all([snap.json(M.kaviPaths.meta(kaviId), { name: kaviId }), snap.json(M.kaviPaths.studies(kaviId), [])]);
+    const s = studies.find((x) => x.id === studyId);
+    if (!s) throw new Error(t('study.gone'));
+    const theme = s.theme.length > 50 ? `${s.theme.slice(0, 50)}…` : s.theme;
+    const base = {
+      type: 'study', title: `${t('type.study')}: ${meta.name} — ${theme}`, kavi: kaviId, study: studyId, work: s.work, brief: s.theme,
+      instructions: data.get('instructions').trim(), skills: [], context: {}, parent: null,
+    };
+    await act(t('act.send'), async () => {
+      const { sha, ids } = await createJobs(ctx.pid, base, 1);
+      navigateAfter(link('p', ctx.pid, 'i', ids[0]));
+      return sha;
+    });
+  },
+
+  async 'add-study'(form, data) {
+    const kaviId = data.get('kavi');
+    const work = data.get('work').trim();
+    const theme = data.get('theme').trim();
+    await act(t('act.addStudy'), () => repo.commit(`studio: add study for ${kaviId}: ${work}`, async (s) => {
+      const studies = await s.json(M.kaviPaths.studies(kaviId), []);
+      const base = M.slugify(`${work} ${theme}`) || 'study';
+      let id = base;
+      for (let n = 2; studies.some((x) => x.id === id); n++) id = `${base}-${n}`;
+      return [{ path: M.kaviPaths.studies(kaviId), json: [...studies, { id, work, theme, added_by: me() }] }];
+    }));
+  },
+
+  async 'add-kavi'(form, data) {
+    const name = data.get('name').trim();
+    const nameEn = data.get('name_en').trim();
+    const id = M.slugify(nameEn) || `kavi-${M.randomTag(4)}`;
+    if (snap.has(M.kaviPaths.meta(id))) return toast(t('kavi.exists', { id }), 'error');
+    const works = data.get('works').split(/[,،;]/).map((w) => w.trim()).filter(Boolean);
+    const order = Math.max(0, ...(await loadKavis()).map((k) => Number(k.order) || 0)) + 1;
+    await act(t('act.addKavi'), () => repo.commit(`studio: add poet ${nameEn}`, (s) => {
+      if (s.has(M.kaviPaths.meta(id))) throw new Error(t('kavi.exists', { id }));
+      return M.newKaviFiles({ id, name, name_en: nameEn, tradition: data.get('tradition'), order, works });
+    }).then((sha) => { navigateAfter(link('p', ctx.pid, 'kavis', id)); return sha; }));
   },
 
   async ingest(form, data) {
@@ -1543,6 +1729,34 @@ const actions = {
       const changes = [{ path: M.paths.kavya(ctx.pid), json: kavya }];
       if (s.has(reviewPath)) changes.push({ path: reviewPath, json: M.resetReview(review, [...new Set([...approved, ...verses.map((v) => v.origin.candidate)])]) });
       return changes;
+    }));
+  },
+
+  async study(el) {
+    const kaviId = el.dataset.kavi;
+    const [meta, studies] = await Promise.all([snap.json(M.kaviPaths.meta(kaviId), { name: kaviId }), snap.json(M.kaviPaths.studies(kaviId), [])]);
+    const s = studies.find((x) => x.id === el.dataset.study);
+    if (!s) return toast(t('study.gone'), 'error');
+    openDialog(html`<h2>${t('study.title', { name: meta.name })}</h2>
+      <p><b class="dev">${s.work}</b><br>${s.theme}</p>
+      <p class="muted small">${t('study.explain')}</p>
+      <form data-form="study" class="stack"><input type="hidden" name="kavi" value="${kaviId}"><input type="hidden" name="study" value="${s.id}">
+        <label>${t('ingest.notes')}<textarea name="instructions" rows="2" placeholder="${t('study.notesPlaceholder')}"></textarea></label>
+        ${dialogButtons(t('gen.send'))}</form>`);
+  },
+
+  async 'restore-profile'(el) {
+    const iid = el.dataset.iid;
+    const { request: r } = await loadInstance(ctx.pid, iid);
+    const path = M.kaviPaths.profile(r.kavi);
+    const f = (name) => M.paths.file(ctx.pid, iid, name);
+    const [after, current] = await Promise.all([snap.text(f('profile.after.md')), snap.text(path)]);
+    const later = normText(current) !== normText(after);
+    if (!confirm(t(later ? 'study.restoreLater' : 'study.restoreConfirm'))) return;
+    await act(t('act.restore'), () => repo.commit(`studio: restore ${path} to before ${iid}`, async (s) => {
+      const before = await s.text(f('profile.before.md'));
+      if (before == null) throw new Error(t('study.noBefore'));
+      return [{ path, text: before }];
     }));
   },
 

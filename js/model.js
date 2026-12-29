@@ -552,3 +552,68 @@ export function nextPages({ done = [], claimed = [], count, total = null }) {
   for (let p = 1; p <= limit && out.length < count; p++) if (!skip.has(p)) out.push(p);
   return out;
 }
+
+// ---------------------------------------------------------------- kavi studies (style of the great poets)
+// kavis/<id>/kavi.json (who), studies.json (the study list; website and owner only), and the files
+// the worker writes in study jobs: profile.md (the style guide), examples.md, sources.md, log.md.
+export const kaviPaths = {
+  dir: (id) => `kavis/${id}`,
+  meta: (id) => `kavis/${id}/kavi.json`,
+  studies: (id) => `kavis/${id}/studies.json`,
+  profile: (id) => `kavis/${id}/profile.md`,
+  examples: (id) => `kavis/${id}/examples.md`,
+  sources: (id) => `kavis/${id}/sources.md`,
+  log: (id) => `kavis/${id}/log.md`,
+};
+
+/** The eight aspects of style every profile covers (headings of profile.md, Gujarati with English). */
+export const STYLE_ASPECTS = [
+  '૧. શબ્દો (Words: register, compounds, favourite words and epithets)',
+  '૨. રીતિ અને ગુણ (Overall manner: rīti, prasāda / mādhurya / ojas)',
+  '૩. દૃશ્યની રચના (Building a scene)',
+  '૪. વિશિષ્ટ અલંકાર-યુક્તિઓ (Signature moves: alaṅkāras, arthāntaranyāsa, dhvani, śleṣa)',
+  '૫. શ્લોકનો ઉઠાવ (How a verse lands)',
+  '૬. ધ્વનિ-સૌંદર્ય (Sound: anuprāsa, yamaka)',
+  '૭. રસ અને પાત્રો (Emotion and characters, above all the sage)',
+  '૮. છંદ પ્રમાણે ફેરફાર (Adapting to the metre: short and long chhandas)',
+];
+
+/** Starter files for a new poet: [{path, json|text}]. */
+export function newKaviFiles({ id, name, name_en = '', tradition = '', order = 999, works = [], note = '', studies = [] }) {
+  const p = kaviPaths;
+  const notYet = '_હજી અભ્યાસ થયો નથી. (Not studied yet.)_';
+  return [
+    { path: p.meta(id), json: { id, name, name_en, tradition, order, works, note } },
+    { path: p.studies(id), json: studies },
+    { path: p.profile(id), text: `# ${name}${name_en ? ` (${name_en})` : ''}: શૈલી-અભ્યાસ\n\n`
+      + '> આ વર્ણન છે, નિયમ નથી. કવિ સામાન્ય રીતે શું કરે છે તે ઉદાહરણો સાથે બતાવે છે; રચના કરતી વખતે Claude શું લેવું, શું ભેળવવું કે કંઈ નવું કરવું તે મુક્તપણે નક્કી કરે.\n'
+      + '> (A description, not rules: what this poet tends to do, with examples. Claude stays free to borrow, blend or do something new.)\n\n'
+      + STYLE_ASPECTS.map((a) => `## ${a}\n\n${notYet}\n`).join('\n') },
+    { path: p.examples(id), text: `# ${name}: ઉદાહરણ શ્લોકો (Example verses)\n\n`
+      + 'Each example: the verse exactly as in the source, its reference (work, sarga.verse), metre, kind of scene, a short meaning, and what to learn from it.\n\n'
+      + `${notYet}\n` },
+    { path: p.sources(id), text: `# ${name}: સ્રોત (Sources of the texts studied)\n\n${notYet}\n` },
+    { path: p.log(id), text: `# ${name}: અભ્યાસ-નોંધ (Study log)\n\n${notYet}\n` },
+  ];
+}
+
+/**
+ * Where each study of a poet stands, from the study jobs (instances, any project):
+ * Map studyId → {state: 'todo' | 'active' | 'done', iid, pid, at}. A failed or stuck job leaves it todo.
+ */
+export function studyStatus(kaviId, studies, instances) {
+  const out = new Map(studies.map((s) => [s.id, { state: 'todo' }]));
+  const mine = instances.filter((i) => i.request?.type === 'study' && i.request.kavi === kaviId && out.has(i.request.study))
+    .sort((a, b) => String(a.iid).localeCompare(String(b.iid)));
+  for (const i of mine) {
+    const cur = out.get(i.request.study);
+    if (i.state === 'done') out.set(i.request.study, { state: 'done', iid: i.iid, pid: i.pid, at: i.status?.updated_at || i.request.created_at });
+    else if ((i.state === 'queued' || i.state === 'running') && cur.state !== 'done') out.set(i.request.study, { state: 'active', iid: i.iid, pid: i.pid });
+  }
+  return out;
+}
+
+/** The first study not yet done nor in progress, or null. */
+export function nextStudy(studies, status) {
+  return studies.find((s) => status.get(s.id)?.state === 'todo') || null;
+}

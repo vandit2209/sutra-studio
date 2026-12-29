@@ -316,6 +316,24 @@ ul.files a.badge { text-decoration: none; }
 .ingest-preview { margin: 0; color: var(--accent); }
 .ingest-preview.problems { color: var(--bad); }
 
+/* Kavis: style studies */
+.kavi-card h2 { margin-bottom: 0; }
+.row.spread { justify-content: space-between; }
+.row.spread h2 { margin: 0.3rem 0; }
+ul.studies { list-style: none; padding: 0; margin: 0.5rem 0; }
+ul.studies li { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; justify-content: space-between; align-items: center; padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
+ul.studies li > div:first-child { flex: 1 1 18rem; min-width: 0; }
+ul.studies .study-side { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+ul.studies a.badge { text-decoration: none; }
+details.add-study { margin-top: 0.75rem; }
+details.add-study form { margin-top: 0.6rem; }
+.md { line-height: 1.6; overflow-wrap: anywhere; }
+.md h2, .md h3 { color: var(--accent); margin: 1.1rem 0 0.4rem; }
+.md h3 { font-size: 1.05rem; }
+.md blockquote { margin: 0.5rem 0; padding: 0.4rem 0.75rem; border-left: 3px solid var(--accent); background: #f6efe3; }
+.md p { margin: 0.35rem 0; }
+fieldset.kavi-pick .check { margin: 0.3rem 0; }
+
 #toasts { position: fixed; bottom: 1rem; right: 1rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 30; max-width: min(440px, 92vw); pointer-events: none; }
 .toast { background: var(--ink); color: #fff; padding: 0.6rem 0.9rem; border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2); }
 .toast.ok { background: var(--ok); }
