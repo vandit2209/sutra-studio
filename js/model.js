@@ -619,24 +619,48 @@ export function nextStudy(studies, status) {
 }
 
 // ---------------------------------------------------------------- automatic studies
-/** How often the automatic study may run (hours between studies; 0 = off), as offered on the website. */
-export const AUTO_EVERY = [0, 12, 24, 48, 72, 168];
-/** When the scheduled workflow checks (UTC hours and minute; see .github/workflows/auto-study.yml). */
-export const AUTO_CHECKS = { hours: [2, 14], minute: 30 };
-const SLACK_MS = 2 * 3600e3; // tools/auto_study.py starts a study up to 2 h early
+// Mirrors tools/auto_study.py (which actually starts them): kavis/auto.json says at least how many
+// studies a day each poet gets, and how many where Claude chooses the poet ("any"). Days run in IST
+// from start_hour; every study of a target that day counts (Learn now too); one runs at a time.
+export const AUTO_PER_DAY = [0, 1, 2, 3, 4];
+export const REQUEST_SCHEMA = 2;
+const IST_OFFSET_MS = 5.5 * 3600e3;
+const perDay = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.max(0, Math.min(4, n)) : 0; };
 
-/** The next scheduled check that will start a study, as a Date, or null when switched off. */
-export function nextAutoRun(settings, lastIso, now = new Date()) {
-  const every = Number(settings?.every_hours) || 0;
-  if (!settings?.enabled || every <= 0) return null;
-  const last = Date.parse(lastIso || '');
-  const earliest = Number.isFinite(last) ? last + every * 3600e3 - SLACK_MS : now.getTime();
-  const from = new Date(Math.max(now.getTime(), earliest));
-  for (let day = 0; day < 10; day++) {
-    for (const h of AUTO_CHECKS.hours) {
-      const slot = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + day, h, AUTO_CHECKS.minute);
-      if (slot >= from.getTime()) return new Date(slot);
-    }
+/** auto.json in today's form, also from the first form ({enabled, every_hours}). */
+export function normalizeAuto(settings) {
+  const s = settings || {};
+  let any;
+  if ('any' in s || 'poets' in s) any = perDay(s.any);
+  else if (s.enabled) any = Number(s.every_hours || 24) <= 12 ? 2 : 1;
+  else any = 0;
+  const poets = Object.fromEntries(Object.entries(s.poets || {}).map(([k, v]) => [k, perDay(v)]));
+  const start = Number.isInteger(s.start_hour) && s.start_hour >= 0 && s.start_hour <= 20 ? s.start_hour : 6;
+  return { project: s.project || '', any, poets, start_hour: start };
+}
+
+/** IST midnight of the day `now` falls in, as a UTC time in ms. */
+function istMidnight(now) {
+  const local = now.getTime() + IST_OFFSET_MS;
+  return local - (local % 86400e3) - IST_OFFSET_MS;
+}
+
+/**
+ * When the next study of a target ('' = Claude chooses, else a poet id) is due, as a Date, or null
+ * when it is off or has had its number today. `jobs`: [{kavi, created_at, state}] of study jobs.
+ * The study itself starts at the first hourly check after that time, once no other study runs.
+ */
+export function nextStudyAt(settings, target, jobs, now = new Date()) {
+  const s = normalizeAuto(settings);
+  const n = target ? s.poets[target] || 0 : s.any;
+  if (!n) return null;
+  const midnight = istMidnight(now);
+  const today = jobs.filter((j) => (j.kavi || '') === target && j.state !== 'failed' && Date.parse(j.created_at) >= midnight).length;
+  if (today >= n) {
+    const tomorrow = midnight + 86400e3 + s.start_hour * 3600e3;
+    return new Date(tomorrow);
   }
-  return null;
+  const start = midnight + s.start_hour * 3600e3;
+  const slot = start + (today * (24 - s.start_hour) * 3600e3) / n;
+  return new Date(Math.max(slot, now.getTime()));
 }

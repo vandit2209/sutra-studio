@@ -73,6 +73,26 @@ function paintChrome() {
   toggle.lang = other;
   toggle.dataset.lang = other;
 }
+// ---------------------------------------------------------------- a newer site published while this page is open
+// The publish script writes version.json (the fingerprint of site/). A page loaded from an older
+// version offers a reload, so nobody keeps creating requests from outdated code.
+let siteVersion = null;
+async function checkSiteVersion() {
+  try {
+    const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const { version } = await res.json();
+    if (!version) return;
+    if (siteVersion === null) siteVersion = version;
+    else if (version !== siteVersion) {
+      $('#update-text').textContent = t('update.text');
+      $('#update-reload').textContent = t('update.reload');
+      $('#update-banner').hidden = false;
+    }
+  } catch { /* offline, or no version.json when run locally */ }
+}
+$('#update-reload').addEventListener('click', () => location.reload());
+
 const synced = () => { $('#sync').textContent = t('sync.synced', { time: new Date().toLocaleTimeString(locale(), { timeStyle: 'short' }) }); };
 
 // ---------------------------------------------------------------- feedback UI
@@ -983,8 +1003,22 @@ function studyLine(i, kavis, { poet = true } = {}) {
     ${stateBadge(i.state, 'study')}</li>`;
 }
 
+/** "Times a day" and "Learn now" for one target: a poet's id, or '' for "any poet (Claude chooses)". */
+function scheduleControl(target, settings, jobs) {
+  const auto = M.normalizeAuto(settings);
+  const n = target ? auto.poets[target] || 0 : auto.any;
+  const counted = jobs.map((i) => ({ kavi: i.request.kavi || '', created_at: i.request.created_at, state: i.state }));
+  const next = M.nextStudyAt(settings, target, counted);
+  return html`<span class="sched">
+    <label class="inline small">${t('auto.perDay')}
+      <select data-auto-target="${target}">${M.AUTO_PER_DAY.map((k) => html`<option value="${k}" ${k === n ? 'selected' : ''}>${t(`auto.n.${k}`)}</option>`)}</select></label>
+    <button type="button" class="learn" data-action="learn-now" data-kavi="${target}">${t('auto.learnNow')}</button>
+    ${next ? html`<small class="muted">${t('auto.nextAt', { when: when(next) })}</small>` : ''}
+  </span>`;
+}
+
 /** The studies grouped under each poet, with those still choosing a poet first. */
-function studiesByPoet(jobs, kavis) {
+function studiesByPoet(jobs, kavis, settings) {
   const choosing = jobs.filter((i) => !i.kavi);
   const skipped = new Map(); // poet → the latest reason a study passed it over
   for (const i of jobs) for (const s of i.choice?.skipped || []) if (s?.kavi && !skipped.has(s.kavi)) skipped.set(s.kavi, { reason: s.reason, at: i.request.created_at });
@@ -992,7 +1026,8 @@ function studiesByPoet(jobs, kavis) {
     const mine = jobs.filter((i) => i.kavi === k.id);
     const sk = skipped.get(k.id);
     return html`<section class="kavi-jobs">
-      <h3><a class="dev" href="${link('p', ctx.pid, 'kavis', k.id)}">${k.name}</a> <small class="muted">${k.name_en} · ${mine.length === 1 ? t('auto.count1') : t('auto.count', { n: mine.length })}</small></h3>
+      <div class="kavi-jobs-head"><h3><a class="dev" href="${link('p', ctx.pid, 'kavis', k.id)}">${k.name}</a> <small class="muted">${k.name_en} · ${mine.length === 1 ? t('auto.count1') : t('auto.count', { n: mine.length })}</small></h3>
+        ${scheduleControl(k.id, settings, jobs)}</div>
       ${mine.length ? html`<ul class="study-history">${mine.map((i) => studyLine(i, kavis, { poet: false }))}</ul>` : html`<p class="muted small">${t('auto.noneHere')}</p>`}
       ${sk ? html`<p class="small skipped">${t('auto.skipped', { when: when(sk.at), reason: sk.reason || '' })}</p>` : ''}
     </section>`;
@@ -1028,25 +1063,15 @@ async function tabKavis() {
   ]);
   const hasContent = (md) => Boolean(md) && md.split(/^## /m).slice(1).some((sec) => !/Not studied yet/.test(sec));
   const coverage = await loadCoverage(kavis);
-  const lastAuto = jobs.find((i) => i.request.auto);
-  const running = jobs.find((i) => i.request.auto && (i.state === 'queued' || i.state === 'running'));
-  const every = settings.enabled ? Number(settings.every_hours) || 0 : 0;
-  const next = M.nextAutoRun(settings, lastAuto?.request.created_at);
+  const active = jobs.filter((i) => i.state === 'queued' || i.state === 'running').reverse();
   const compared = hasContent(compare);
   return html`<section class="panel auto-panel">
-      <div class="row spread"><h2>${t('auto.title')}</h2>
-        <button class="primary" data-action="learn-now" ${running ? 'disabled' : ''}>${t('auto.learnNow')}</button></div>
-      <p>${every ? t('auto.on', { every: t(`auto.every.${every}`) }) : t('auto.off')}
-        ${next ? html`<br><small class="muted">${t('auto.next', { when: when(next) })}</small>` : ''}
-        ${every ? html`<br><small class="muted">${t('auto.signal')}</small>` : ''}</p>
-      ${running ? html`<p class="note">${t('auto.running')} <a href="${link('p', running.pid, 'i', running.iid)}">${running.title || t('auto.pending')}</a> ${stateBadge(running.state, 'study')}
-        <br><small>${t('auto.learnNowWait')}</small></p>` : html`<p class="muted small">${t('auto.learnNowHint')}</p>`}
-      <form data-form="auto-settings" class="row">
-        <label class="inline">${t('auto.how')}
-          <select name="every">${M.AUTO_EVERY.map((h) => html`<option value="${h}" ${h === every ? 'selected' : ''}>${t(`auto.every.${h}`)}</option>`)}</select></label>
-        <button>${t('save')}</button>
-      </form>
-      <p class="muted small">${t('auto.explain')}</p>
+      <h2>${t('auto.title')}</h2>
+      <p class="small">${t('auto.rules')}</p>
+      <div class="any-row"><b>${t('auto.anyRow')}</b> ${scheduleControl('', settings, jobs)}</div>
+      ${active.length ? html`<p class="note">${t('auto.queue', { n: active.length })}
+        ${active.map((i) => html`<br><a href="${link('p', i.pid, 'i', i.iid)}">${i.title || t('auto.pending')}</a> ${stateBadge(i.state, 'study')}`)}</p>` : ''}
+      <p class="muted small">${t('auto.signal')} ${t('auto.explain')}</p>
     </section>
     <details class="panel focus" ${hasContent(focus) ? 'open' : ''}><summary>${t('kavi.focus')}</summary>
       <p class="muted small">${t('kavi.focusHint')}</p><div class="md">${mdLite(focus || '')}</div></details>
@@ -1057,7 +1082,7 @@ async function tabKavis() {
     <section class="panel">
       <h2>${t('auto.byPoet')}</h2>
       ${jobs.length ? '' : html`<p class="muted">${t('auto.none')}</p>`}
-      ${studiesByPoet(jobs, kavis)}
+      ${studiesByPoet(jobs, kavis, settings)}
     </section>
     <details class="panel" ${compared ? 'open' : ''}><summary>${t('kavi.compare')}</summary><div class="md">${mdLite(compare || '')}</div></details>
     <details class="panel"><summary>${t('kavi.add')}</summary>
@@ -1074,9 +1099,9 @@ async function viewKavi(id) {
   const kavis = await loadKavis();
   const k = kavis.find((x) => x.id === id);
   if (!k) return html`<p>${t('err.notFound')} <a href="${link('p', ctx.pid, 'kavis')}">${t('tab.kavis')}</a></p>`;
-  const [jobs, profile, examples, sources, log, coverage] = await Promise.all([
+  const [jobs, profile, examples, sources, log, coverage, settings] = await Promise.all([
     studyJobs(), snap.text(M.kaviPaths.profile(id)), snap.text(M.kaviPaths.examples(id)), snap.text(M.kaviPaths.sources(id)),
-    snap.text(M.kaviPaths.log(id)), snap.json(`kavis/${id}/coverage.json`, null),
+    snap.text(M.kaviPaths.log(id)), snap.json(`kavis/${id}/coverage.json`, null), snap.json('kavis/auto.json', {}),
   ]);
   const status = M.studyStatus(id, k.studies, jobs);
   const mine = jobs.filter((i) => i.kavi === id);
@@ -1094,6 +1119,7 @@ async function viewKavi(id) {
       <p class="dev">${k.works.join(' · ')}</p>
       ${k.note ? html`<p class="note">${k.note}</p>` : ''}
       ${coverageGrid([k], new Map([[id, coverage]]))}
+      <div class="any-row">${scheduleControl(id, settings, jobs)}</div>
     </section>
     <section class="panel style-guide">
       <h2>${t('kavi.profile')}</h2>
@@ -1369,7 +1395,7 @@ async function showOrigin(verseId) {
 async function createJobs(pid, base, variants = 1) {
   const at = M.nowIso();
   const reqs = Array.from({ length: variants }, () => ({
-    ...base, id: M.newInstanceId(), project: pid, created_at: at, created_by: me(),
+    schema: M.REQUEST_SCHEMA, ...base, id: M.newInstanceId(), project: pid, created_at: at, created_by: me(),
   }));
   if (variants > 1) reqs.forEach((r) => { r.group = reqs[0].id; });
   const label = `studio: request ${base.type}${variants > 1 ? ` ×${variants}` : ''} — ${base.title || M.jobTitle(base)}`;
@@ -1439,6 +1465,16 @@ async function decide(op, ids) {
       return [{ path: reviewPath, json: M.resetReview(review, ids) }];
     }));
   }
+}
+
+/** Save how many studies a day one target gets ('' = any poet), keeping the rest of kavis/auto.json. */
+async function saveAutoTarget(target, n) {
+  await act(t('act.autoSettings'), () => repo.commit(`studio: ${target || 'any poet'}: ${n} studies a day`, async (s) => {
+    const cur = M.normalizeAuto(await s.json('kavis/auto.json', {}));
+    const next = { project: cur.project || ctx.pid, any: cur.any, poets: { ...cur.poets }, start_hour: cur.start_hour, updated_at: M.nowIso(), updated_by: me() };
+    if (target) next.poets[target] = n; else next.any = n;
+    return [{ path: 'kavis/auto.json', json: next }];
+  }));
 }
 
 const forms = {
@@ -1620,14 +1656,6 @@ const forms = {
       navigateAfter(link('p', ctx.pid, 'i', ids[0]));
       return sha;
     });
-  },
-
-  async 'auto-settings'(form, data) {
-    const every = Number(data.get('every')) || 0;
-    await act(t('act.autoSettings'), () => repo.commit(`studio: automatic study ${every ? `every ${every} h` : 'off'}`, async (s) => {
-      const cur = await s.json('kavis/auto.json', {});
-      return [{ path: 'kavis/auto.json', json: { ...cur, enabled: every > 0, every_hours: every || cur.every_hours || 24, project: cur.project || ctx.pid, updated_at: M.nowIso(), updated_by: me() } }];
-    }));
   },
 
   async 'add-study'(form, data) {
@@ -1875,17 +1903,16 @@ const actions = {
     }));
   },
 
-  async 'learn-now'() {
+  /** One extra study now, for a poet or for "any poet"; it waits its turn if one is running. */
+  async 'learn-now'(el) {
+    const kavi = el.dataset.kavi || '';
     const base = {
-      type: 'study', auto: true, trigger: 'learn-now', title: '', kavi: '', study: '', work: '',
-      brief: 'Automatic study: Claude chooses the poet, aspect and passage from the gaps in kavis/*/coverage.json.',
+      type: 'study', auto: true, trigger: 'learn-now', title: '', kavi, study: '', work: '',
+      brief: kavi ? `Automatic study of ${kavi}: Claude chooses the aspect and passage from the gaps in kavis/${kavi}/coverage.json.`
+        : 'Automatic study: Claude chooses the poet, aspect and passage from the gaps in kavis/*/coverage.json.',
       instructions: '', skills: [], context: {}, parent: null,
     };
-    await act(t('act.send'), async () => {
-      const { sha, ids } = await createJobs(ctx.pid, base, 1);
-      navigateAfter(link('p', ctx.pid, 'i', ids[0]));
-      return sha;
-    });
+    await act(t('act.learnNow'), async () => (await createJobs(ctx.pid, base, 1)).sha);
   },
 
   async study(el) {
@@ -2066,6 +2093,10 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.name === 'cand') updateBulkBar();
+  if (e.target.matches?.('select[data-auto-target]')) {
+    saveAutoTarget(e.target.dataset.autoTarget, Number(e.target.value) || 0).catch((err) => toast(explain(err), 'error', 9000));
+    return;
+  }
   const { pdf } = e.target.dataset;
   if (pdf && pick && ctx.kavya) {
     if (pdf === 'group') { pickGroup(e.target.value); showVerse(pick.from); } else pickEnd(pdf, e.target.value);
@@ -2090,6 +2121,7 @@ function isEditing() {
   return $('#dialog').open || $('#place-dialog').open || !$('#menu').hidden || busy || !!pick || !!document.querySelector('form[data-dirty]');
 }
 setInterval(async () => {
+  checkSiteVersion();
   if (!repo || !snap || document.hidden || busy) return;
   const seen = snap;
   // A save that finishes while this check waits on GitHub has newer data than what the check fetched.
@@ -2107,4 +2139,5 @@ setInterval(async () => {
   } catch { $('#sync').textContent = t('sync.offline'); }
 }, POLL_MS);
 
+checkSiteVersion();
 render();

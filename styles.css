@@ -362,6 +362,12 @@ details.focus { border-left: 4px solid var(--info); }
 .kavi-jobs h3 { margin: 0 0 0.2rem; font-size: 1.05rem; }
 .kavi-jobs h3 a { text-decoration: none; }
 .kavi-jobs .skipped { color: var(--warn); margin: 0.2rem 0; }
+.sched { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; }
+.sched select { padding: 0.25rem 0.4rem; }
+.sched button.learn { font-size: 0.85rem; padding: 0.3rem 0.7rem; }
+.any-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; margin: 0.6rem 0; }
+.kavi-jobs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem; }
+.banner.update { background: #e2ecf6; border-bottom-color: #b9cde3; }
 ul.study-history { list-style: none; padding: 0; margin: 0; }
 ul.study-history li { display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
 ul.study-history li > div { min-width: 0; overflow-wrap: anywhere; }
