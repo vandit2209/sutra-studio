@@ -191,8 +191,16 @@ export class Repo {
     return this.request('GET', this.r(`/commits?sha=${this.branch}&path=${encodeURIComponent(path)}&per_page=${count}`));
   }
 
+  /** The latest `count` commits on the branch, newest first (GitHub gives at most 100 per page). */
   async recentCommits(count = 30) {
-    return this.request('GET', this.r(`/commits?sha=${this.branch}&per_page=${count}`));
+    const per = Math.min(100, count);
+    const out = [];
+    for (let page = 1; out.length < count; page++) {
+      const batch = await this.request('GET', this.r(`/commits?sha=${this.branch}&per_page=${per}${page > 1 ? `&page=${page}` : ''}`));
+      out.push(...batch);
+      if (batch.length < per) break;
+    }
+    return out.slice(0, count);
   }
 
   /**

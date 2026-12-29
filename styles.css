@@ -380,6 +380,11 @@ ul.study-history li > div { min-width: 0; overflow-wrap: anywhere; }
 .cat-transcription { --cat: #2f6b3a; --cat-bg: #e3f1e5; }
 .cat-other { --cat: #6b7080; --cat-bg: #eee8dc; }
 .tag[class*="cat-"] { color: var(--cat); background: var(--cat-bg); }
+.cat-kavya { --cat: #9a6a00; --cat-bg: #fbf0d4; }
+.cat-system { --cat: #4b5060; --cat-bg: #e9eaee; }
+.tag.undo-tag { color: var(--bad); background: #f8e3e1; }
+ul.history .msg { font-weight: 600; margin-left: 0.3rem; overflow-wrap: anywhere; }
+p.older { text-align: center; margin: 0.8rem 0 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.8rem; }
 .chip { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.3rem 0.8rem; border-radius: 999px; border: 1px solid #cfc6b5;
   background: #fff; color: var(--ink); text-decoration: none; font-size: 0.9rem; }

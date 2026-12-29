@@ -1317,16 +1317,47 @@ function instructChanges(iid, before, after, current, opts = {}) {
   </section>`;
 }
 
+/** Where a job lives and what type it is, for the jobs History steps name (any project). */
+async function jobsByIid(iids) {
+  const pids = snap.dirs('projects');
+  const out = new Map();
+  await Promise.all([...new Set(iids)].map(async (iid) => {
+    const pid = pids.find((p) => snap.has(M.paths.file(p, iid, 'request.json')));
+    if (pid) out.set(iid, { pid, type: (await snap.json(M.paths.file(pid, iid, 'request.json'), {})).type || 'compose' });
+  }));
+  return out;
+}
+
 async function tabHistory() {
-  const commits = await repo.recentCommits(40);
+  // ?n= how many steps to load (100 more with "Show older"); ?kind= the filter, as on Instances.
+  const n = Math.max(100, Math.min(2000, Number(ctx.query.get('n')) || 100));
+  const kind = ctx.query.get('kind') || 'all';
+  const commits = await repo.recentCommits(n);
+  const ids = commits.map((c) => /\b(\d{8}-\d{6}-[a-z0-9]{4})\b/.exec(c.commit.message)?.[1]).filter(Boolean);
+  const jobs = await jobsByIid(ids);
+  const steps = commits.map((c) => ({ c, ...M.historyCategory(c.commit.message, (iid) => jobs.get(iid)?.type ?? null) }));
+  const count = (k) => steps.filter((s) => s.category === k).length;
+  const kinds = M.HISTORY_CATEGORIES.filter((k) => count(k) > 0 || k === kind);
+  const here = (q) => `${link('p', ctx.pid, 'history')}?${new URLSearchParams(q)}`;
+  const params = (k, more = n) => ({ ...(k === 'all' ? {} : { kind: k }), ...(more > 100 ? { n: more } : {}) });
+  const chip = (k, num) => html`<a class="chip ${k === kind ? 'active' : ''} ${k === 'all' ? '' : `cat-${k}`}" href="${here(params(k))}">${t(`hcat.${k}`)} <b>${num}</b></a>`;
+  const shown = kind === 'all' ? steps : steps.filter((s) => s.category === kind);
+  const row = ({ c, category, undo, job }) => {
+    const j = job && jobs.get(job);
+    return html`<li>
+      <div><span class="tag cat-${category}">${t(`hcat.${category}`)}</span>${undo ? html` <span class="tag undo-tag">${t('hist.undoTag')}</span>` : ''}
+        <b class="msg" title="${c.commit.message.split('\n')[0]}">${c.commit.message.split('\n')[0].replace(/^studio:\s*/, '')}</b><br>
+        <small class="muted">${when(c.commit.author?.date)} · ${c.commit.author?.name || ''} · ${c.sha.slice(0, 7)}</small>
+        ${j ? html` <a class="small" href="${link('p', j.pid, 'i', job)}">${t('hist.openJob')}</a>` : ''}</div>
+      ${c.parents.length === 1 ? html`<button data-action="undo" data-sha="${c.sha}">${t('hist.undo')}</button>` : ''}
+    </li>`;
+  };
   return html`<section class="panel">
     <h2>${t('hist.title')}</h2>
     <p class="muted">${th('hist.intro')}</p>
-    <ul class="history">${commits.map((c) => html`<li>
-      <div><b>${c.commit.message.split('\n')[0]}</b><br>
-        <small class="muted">${when(c.commit.author?.date)} · ${c.commit.author?.name || ''} · ${c.sha.slice(0, 7)}</small></div>
-      ${c.parents.length === 1 ? html`<button data-action="undo" data-sha="${c.sha}">${t('hist.undo')}</button>` : ''}
-    </li>`)}</ul>
+    <nav class="chips" aria-label="${t('hist.filter')}">${chip('all', steps.length)}${kinds.map((k) => chip(k, count(k)))}</nav>
+    ${shown.length ? html`<ul class="history">${shown.map(row)}</ul>` : html`<p class="muted">${t('hist.noneOfKind')}</p>`}
+    ${commits.length >= n ? html`<p class="older"><a class="button" href="${here(params(kind, n + 100))}">${t('hist.older', { n: commits.length })}</a></p>` : ''}
   </section>`;
 }
 

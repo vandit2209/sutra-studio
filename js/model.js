@@ -418,6 +418,39 @@ export function jobCategory(type) {
   return 'other';
 }
 
+/** The kinds of change on the History tab: the kinds of job, plus the kāvya itself and the site. */
+export const HISTORY_CATEGORIES = ['kavya', 'verses', 'studies', 'instructions', 'transcription', 'system'];
+const JOB_ID_RE = /\b(\d{8}-\d{6}-[a-z0-9]{4})\b/;
+const JOB_WORD = { compose: 'compose', revise: 'revise', ingest: 'ingest', study: 'study', instruct: 'instruct' };
+
+/**
+ * Which kind a History step is, from its commit message: {category, undo, job}. `jobType(iid)` gives
+ * the type of a job (from its request.json) for steps that name a job but not its kind, such as
+ * "studio: start <iid>". An undo is filed under what it undid.
+ */
+export function historyCategory(message, jobType = () => null) {
+  const first = String(message || '').split('\n')[0].trim();
+  const undone = /^studio: undo "(.*)" \([0-9a-f]{7,}\)$/.exec(first) || /^Revert "(.*)"$/.exec(first);
+  if (undone) return { ...historyCategory(undone[1], jobType), undo: true };
+  const job = JOB_ID_RE.exec(first)?.[1] || null;
+  const out = (category) => ({ category, undo: false, job });
+  if (!first.startsWith('studio:')) return out('system'); // changes to the site and tools themselves
+  const m = first.slice('studio:'.length).trim();
+  if (/^(approve|reject|clear decision|retract all|send verse|edit verse|move verse)\b/.test(m)
+    || /^(add|rename|remove) (section|subsection|chapter|sarga|heading)\b/.test(m) || /^rename sarga\b/.test(m)) return out('kavya');
+  let r = /^request (\w+)/.exec(m) || /^(compose|revise|ingest|study|instruct) \d{8}-/.exec(m);
+  if (r && JOB_WORD[r[1]]) return out(jobCategory(r[1]));
+  if (/^(update|restore) .*instructions\.md\b/.test(m)) return out('instructions');
+  if (/^restore kavis\//.test(m) || /studies a day$/.test(m) || /^(automatic study|add poet|add study for)\b/.test(m)) return out('studies');
+  if (/^add source\b/.test(m)) return out('transcription');
+  if (/^watchdog\b/.test(m)) return out('system');
+  if (job) {
+    const type = jobType(job);
+    if (type !== null && type !== undefined) return out(jobCategory(type));
+  }
+  return out('system');
+}
+
 export function reviewCounts(candidates, review) {
   const counts = { total: 0, approved: 0, rejected: 0, pending: 0 };
   for (const c of candidates?.candidates || []) {
