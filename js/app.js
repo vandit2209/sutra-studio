@@ -961,11 +961,12 @@ async function tabSources() {
 async function loadKavis() {
   const ids = snap.dirs('kavis').filter((id) => snap.has(M.kaviPaths.meta(id)));
   const kavis = await Promise.all(ids.map(async (id) => {
-    const [meta, studies, profile] = await Promise.all([
+    const [meta, studies, profile, availability] = await Promise.all([
       snap.json(M.kaviPaths.meta(id), {}), snap.json(M.kaviPaths.studies(id), []), snap.text(M.kaviPaths.profile(id)),
+      snap.json(`kavis/${id}/availability.json`, null),
     ]);
     const studied = Boolean(profile) && /^## /m.test(profile) && profile.split(/^## /m).slice(1).some((sec) => !/Not studied yet/.test(sec));
-    return { id, name: id, name_en: '', works: [], note: '', ...meta, studies: Array.isArray(studies) ? studies : [], studied };
+    return { id, name: id, name_en: '', works: [], note: '', ...meta, studies: Array.isArray(studies) ? studies : [], studied, availability };
   }));
   // In the order the owner's instructions name them (kavi.json `order`); poets added later come last.
   return kavis.sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999) || String(a.name_en).localeCompare(String(b.name_en)));
@@ -1040,7 +1041,8 @@ function studiesByPoet(jobs, kavis, settings) {
       <div class="kavi-jobs-head"><h3><a class="dev" href="${link('p', ctx.pid, 'kavis', k.id)}">${k.name}</a> <small class="muted">${k.name_en} · ${mine.length === 1 ? t('auto.count1') : t('auto.count', { n: mine.length })}</small></h3>
         ${scheduleControl(k.id, settings, jobs)}</div>
       ${mine.length ? html`<ul class="study-history">${mine.map((i) => studyLine(i, kavis, { poet: false }))}</ul>` : html`<p class="muted small">${t('auto.noneHere')}</p>`}
-      ${sk ? html`<p class="small skipped">${t('auto.skipped', { when: when(sk.at), reason: sk.reason || '' })}</p>` : ''}
+      ${k.availability?.has_text === false ? html`<p class="small skipped">${t('auto.noText', { reason: k.availability.reason || '' })}</p>`
+    : sk ? html`<p class="small skipped">${t('auto.skipped', { when: when(sk.at), reason: sk.reason || '' })}</p>` : ''}
     </section>`;
   };
   return html`${choosing.length ? html`<section class="kavi-jobs"><h3>${t('auto.choosingGroup')}</h3>

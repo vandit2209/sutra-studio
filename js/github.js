@@ -122,6 +122,8 @@ export class Repo {
       const p = (async () => {
         const commit = await this.request('GET', this.r(`/git/commits/${commitSha}`));
         const tree = await this.request('GET', this.r(`/git/trees/${commit.tree.sha}?recursive=1`));
+        // GitHub lists at most 100,000 files at once; a cut list would make jobs and files look lost.
+        if (tree.truncated) throw new Error('The repository has grown too large for GitHub to list in one go; the site needs updating before it can show it all.');
         const files = new Map(tree.tree.filter((e) => e.type === 'blob').map((e) => [e.path, e.sha]));
         return new Snapshot(this, commitSha, commit.tree.sha, files);
       })();
