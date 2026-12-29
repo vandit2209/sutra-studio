@@ -1114,28 +1114,63 @@ async function tabInstructions() {
         <span>${stateBadge(i.state, 'instruct')} <small class="muted">${fileLabel(i.request.target)} · ${when(i.request.created_at)}</small></span></li>`)}</ul>` : ''}
   </section>
   <section class="panel">
-    <h2>${t('ins.project')}</h2>
+    <div class="row spread"><h2>${t('ins.project')}</h2>${versionsButton(projPath)}</div>
     <p class="muted">${t('ins.projectHint')}</p>
     ${editor(projPath, proj, 12, t('ins.saveProject'))}
   </section>
   <section class="panel">
-    <h2>${t('ins.general')}</h2>
+    <div class="row spread"><h2>${t('ins.general')}</h2>${versionsButton('instructions.md')}</div>
     ${editor('instructions.md', root, 16, t('ins.saveGeneral'))}
   </section>`;
+}
+
+/** Line-by-line comparison of two texts (unchanged stretches folded away), or a note that nothing changed. */
+function diffView(before, after) {
+  const diff = M.lineDiff(before, after);
+  if (!diff.some((d) => d.op !== ' ')) return html`<p>${t('inst.noChange')}</p>`;
+  const rows = M.collapseDiff(diff, 3).map((d) => (d.op === '…'
+    ? html`<div class="d skip">${t('inst.unchanged', { n: d.count })}</div>`
+    : html`<div class="d ${d.op === '+' ? 'add' : d.op === '-' ? 'del' : 'ctx'}"><span class="sign">${d.op}</span><span class="line">${d.text || ' '}</span></div>`));
+  return html`<div class="diff dev">${rows}</div>`;
+}
+
+// ---------------------------------------------------------------- versions of an instructions file
+const versionsButton = (path) => html`<button type="button" data-action="versions" data-path="${path}">${t('ins.versions')}</button>`;
+/** The file whose versions dialog is open, and its commits (newest first) from GitHub. */
+let versionsCtx = null;
+const JOB_ID = /\b(\d{8}-\d{6}-[a-z0-9]{4})\b/;
+
+function versionsList(path, commits) {
+  const items = commits.map((c, i) => {
+    const msg = (c.commit?.message || '').split('\n')[0].replace(/^studio:\s*/, '');
+    const job = JOB_ID.exec(msg)?.[1];
+    const jobLink = job && snap.has(M.paths.file(ctx.pid, job, 'request.json'))
+      ? html` <a href="${link('p', ctx.pid, 'i', job)}" data-action="close-dialog">${t('ins.openJob')}</a>` : '';
+    return html`<li>
+      <div><b>${when(c.commit?.author?.date)}</b> <small class="muted">${c.commit?.author?.name || ''} · ${c.sha.slice(0, 7)}</small>
+        ${i === 0 ? html`<span class="badge ok">${t('ins.current')}</span>` : ''}<br><span class="msg">${msg}</span>${jobLink}</div>
+      <div class="row">
+        <button type="button" data-action="version-show" data-mode="diff" data-i="${i}">${t('ins.showChanges')}</button>
+        <button type="button" data-action="version-show" data-mode="text" data-i="${i}">${t('ins.fullText')}</button>
+      </div>
+      <div class="ver-body" id="ver-${i}"></div>
+    </li>`;
+  });
+  return html`<h2>${t('ins.versionsTitle', { file: fileLabel(path) })}</h2>
+    <p class="muted small">${path} · ${t('ins.versionsHint')}</p>
+    ${commits.length ? html`<ol class="versions">${items}</ol>` : html`<p>${t('ins.noVersions')}</p>`}
+    ${commits.length >= 50 ? html`<p class="muted small">${t('ins.versionsMore', { n: commits.length })}</p>` : ''}
+    <div class="row dialog-actions"><button data-action="close-dialog">${t('close')}</button></div>`;
 }
 
 /** Before/after comparison of an instruct (or study) job, with a button to restore the earlier version. */
 function instructChanges(iid, before, after, current, opts = {}) {
   const { title = t('inst.changes'), restore = 'restore-instructions', more = link('p', ctx.pid, 'instructions'), moreLabel = t('inst.moreChanges') } = opts;
-  const diff = M.lineDiff(before, after);
-  const changed = diff.some((d) => d.op !== ' ');
-  const rows = M.collapseDiff(diff, 3).map((d) => (d.op === '…'
-    ? html`<div class="d skip">${t('inst.unchanged', { n: d.count })}</div>`
-    : html`<div class="d ${d.op === '+' ? 'add' : d.op === '-' ? 'del' : 'ctx'}"><span class="sign">${d.op}</span><span class="line">${d.text || ' '}</span></div>`));
+  const changed = M.lineDiff(before, after).some((d) => d.op !== ' ');
   const restorable = changed && normText(current) !== normText(before);
   return html`<section class="panel">
     <h2>${title}</h2>
-    ${changed ? html`<div class="diff dev">${rows}</div>` : html`<p>${t('inst.noChange')}</p>`}
+    ${diffView(before, after)}
     <div class="row">
       ${restorable ? html`<button data-action="${restore}" data-iid="${iid}">${t('inst.restore')}</button>` : ''}
       <a class="button" href="${more}">${moreLabel}</a>
@@ -1758,6 +1793,43 @@ const actions = {
       if (before == null) throw new Error(t('study.noBefore'));
       return [{ path, text: before }];
     }));
+  },
+
+  async versions(el) {
+    const path = el.dataset.path;
+    if (!instructionFiles(ctx.pid).includes(path)) throw new Error(`Unknown instructions file: ${path}`);
+    openDialog(html`<h2>${t('ins.versionsTitle', { file: fileLabel(path) })}</h2><p class="muted">${t('loading')}</p>`);
+    try {
+      const commits = await repo.fileCommits(path, 50);
+      versionsCtx = { path, commits };
+      openDialog(versionsList(path, commits));
+    } catch (e) {
+      closeDialog();
+      throw e;
+    }
+  },
+
+  /** Show (or hide again) what one version changed, or the whole file as it was then. */
+  async 'version-show'(el) {
+    const { path, commits } = versionsCtx || {};
+    const i = Number(el.dataset.i);
+    const c = commits?.[i];
+    const box = document.getElementById(`ver-${i}`);
+    if (!c || !box) return;
+    const mode = el.dataset.mode;
+    if (box.dataset.mode === mode) { box.innerHTML = ''; delete box.dataset.mode; return; }
+    box.dataset.mode = mode;
+    box.innerHTML = fmt(html`<p class="muted small">${t('loading')}</p>`);
+    const textAt = async (sha) => (sha ? (await repo.snapshot(sha)).text(path) : null);
+    const after = await textAt(c.sha);
+    let view;
+    if (mode === 'text') {
+      view = after == null ? html`<p class="muted">${t('ins.deleted')}</p>` : html`<pre class="notes dev ver-text">${after}</pre>`;
+    } else {
+      const before = await textAt(c.parents?.[0]?.sha);
+      view = html`${before == null ? html`<p class="muted small">${t('ins.created')}</p>` : ''}${diffView(before || '', after || '')}`;
+    }
+    if (box.dataset.mode === mode) box.innerHTML = fmt(view); // not toggled off meanwhile
   },
 
   async 'restore-instructions'(el) {

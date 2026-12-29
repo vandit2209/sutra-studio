@@ -184,6 +184,11 @@ export class Repo {
     }
   }
 
+  /** Commits on the branch that changed one file, newest first: the file's saved versions. */
+  async fileCommits(path, count = 50) {
+    return this.request('GET', this.r(`/commits?sha=${this.branch}&path=${encodeURIComponent(path)}&per_page=${count}`));
+  }
+
   async recentCommits(count = 30) {
     return this.request('GET', this.r(`/commits?sha=${this.branch}&per_page=${count}`));
   }

@@ -334,6 +334,14 @@ details.add-study form { margin-top: 0.6rem; }
 .md p { margin: 0.35rem 0; }
 fieldset.kavi-pick .check { margin: 0.3rem 0; }
 
+/* Versions of an instructions file */
+ol.versions { list-style: none; padding: 0; margin: 0.5rem 0; }
+ol.versions > li { padding: 0.65rem 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 0.4rem; }
+ol.versions .msg { overflow-wrap: anywhere; }
+ol.versions .row button { font-size: 0.85rem; }
+.ver-body:empty { display: none; }
+pre.ver-text { max-height: 50vh; overflow: auto; background: #faf7f0; border: 1px solid var(--line); border-radius: 6px; padding: 0.6rem; margin: 0; }
+
 #toasts { position: fixed; bottom: 1rem; right: 1rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 30; max-width: min(440px, 92vw); pointer-events: none; }
 .toast { background: var(--ink); color: #fff; padding: 0.6rem 0.9rem; border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2); }
 .toast.ok { background: var(--ok); }
