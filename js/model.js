@@ -492,3 +492,63 @@ export function collapseDiff(diff, context = 3) {
   if (skipped) out.push({ op: '…', count: skipped });
   return out;
 }
+
+// ---------------------------------------------------------------- transcripts of source books
+// A source `<path>` is transcribed page by page into the folder `<path>.transcript/`: one file per
+// page of the PDF (`p0001.md`, `p0002.md`, … numbered by PDF page, from 1), plus `info.json` with
+// `total_pages`. Counting pages needs only the file list, and parallel jobs never edit the same file.
+export const transcriptDir = (path) => `${path}.transcript`;
+export const transcriptInfo = (path) => `${transcriptDir(path)}/info.json`;
+export const isTranscriptFile = (path) => /\.transcript(\/|\.md$)/.test(path);
+
+/** Page numbers already transcribed for a source, ascending, from the repository's file list. */
+export function transcribedPages(files, source) {
+  const prefix = `${transcriptDir(source)}/`;
+  const out = [];
+  for (const f of files) {
+    if (!f.startsWith(prefix)) continue;
+    const m = /^p0*(\d+)\.md$/.exec(f.slice(prefix.length));
+    if (m && Number(m[1]) > 0) out.push(Number(m[1]));
+  }
+  return [...new Set(out)].sort((a, b) => a - b);
+}
+
+/** "1-20, 25, 30-32" → [1..20, 25, 30, 31, 32]. Returns null if the text is not a page list. */
+export function parsePages(spec, max = 100000) {
+  const text = String(spec || '').trim();
+  if (!text) return [];
+  const out = new Set();
+  for (const part of text.split(/\s*,\s*/)) {
+    const m = /^(\d+)(?:\s*[-–]\s*(\d+))?$/.exec(part);
+    if (!m) return null;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    if (a < 1 || b < a || b > max) return null;
+    for (let p = a; p <= b; p++) out.add(p);
+  }
+  return [...out].sort((x, y) => x - y);
+}
+
+/** [1, 2, 3, 5, 7, 8] → "1-3, 5, 7-8". */
+export function formatPages(pages) {
+  const sorted = [...new Set(pages)].sort((a, b) => a - b);
+  const runs = [];
+  for (const p of sorted) {
+    const last = runs[runs.length - 1];
+    if (last && p === last[1] + 1) last[1] = p; else runs.push([p, p]);
+  }
+  return runs.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(', ');
+}
+
+/**
+ * The next `count` pages to transcribe: the lowest pages neither done nor already asked for by a
+ * job still in progress (`claimed`), up to `total` when the page count is known.
+ * `count` of Infinity means every remaining page (needs `total`).
+ */
+export function nextPages({ done = [], claimed = [], count, total = null }) {
+  const skip = new Set([...done, ...claimed]);
+  const out = [];
+  const limit = total || (Number.isFinite(count) ? Number.MAX_SAFE_INTEGER : 0);
+  for (let p = 1; p <= limit && out.length < count; p++) if (!skip.has(p)) out.push(p);
+  return out;
+}

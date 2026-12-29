@@ -240,14 +240,15 @@ dialog .path { overflow-wrap: anywhere; }
 .with-new { display: flex; gap: 0.4rem; align-items: stretch; min-width: 0; }
 .with-new select { flex: 1 1 auto; min-width: 0; }
 .with-new .new-place { flex: 0 0 auto; white-space: nowrap; font-weight: 600; color: var(--accent); }
-.place-dialog fieldset.kinds { display: flex; flex-wrap: wrap; gap: 0.4rem; border: none; padding: 0; margin: 0; }
-.place-dialog fieldset.kinds legend { font-weight: 600; font-size: 0.92rem; margin-bottom: 0.35rem; padding: 0; }
-.place-dialog .kinds label {
+dialog fieldset.kinds { display: flex; flex-wrap: wrap; gap: 0.4rem; border: none; padding: 0; margin: 0; }
+dialog fieldset.kinds legend { font-weight: 600; font-size: 0.92rem; margin-bottom: 0.35rem; padding: 0; }
+dialog .kinds label {
   flex-direction: row; align-items: center; gap: 0.4rem; font-weight: 400; cursor: pointer;
   border: 1px solid #cfc6b5; border-radius: 999px; padding: 0.35rem 0.9rem; background: #fff;
 }
-.place-dialog .kinds label:has(input:checked) { border-color: var(--accent); background: #f6efe3; font-weight: 600; }
-.place-dialog .kinds input { accent-color: var(--accent); margin: 0; }
+dialog .kinds label:has(input:checked) { border-color: var(--accent); background: #f6efe3; font-weight: 600; }
+dialog .kinds input { accent-color: var(--accent); margin: 0; }
+dialog .kinds label span { white-space: nowrap; }
 .place-dialog select { width: 100%; }
 .place-preview { margin: 0; color: var(--accent); font-size: 1.02rem; }
 .place-preview:empty { display: none; }
@@ -306,6 +307,15 @@ body.picking .verse .more, body.picking .heading .more, body.picking .sarga h2 .
   .p-num { text-align: right; font-size: 9pt; color: #555; padding-bottom: 1.5mm; }
 }
 
+/* Sources: how far each book is transcribed */
+ul.files .src-main { flex: 1 1 16rem; min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; align-items: flex-start; }
+ul.files .src-name { overflow-wrap: anywhere; }
+.tr-progress { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; font-size: 0.88rem; }
+.tr-progress progress { width: 8rem; height: 0.55rem; accent-color: var(--ok); }
+ul.files a.badge { text-decoration: none; }
+.ingest-preview { margin: 0; color: var(--accent); }
+.ingest-preview.problems { color: var(--bad); }
+
 #toasts { position: fixed; bottom: 1rem; right: 1rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 30; max-width: min(440px, 92vw); pointer-events: none; }
 .toast { background: var(--ink); color: #fff; padding: 0.6rem 0.9rem; border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2); }
 .toast.ok { background: var(--ok); }
@@ -331,10 +341,10 @@ body.picking .verse .more, body.picking .heading .more, body.picking .sarga h2 .
   .panel { padding: 0.85rem; margin: 0.75rem 0; }
   .grid2 { grid-template-columns: 1fr; }
   input, textarea, select { font-size: 16px; } /* stops iPhone zooming into fields */
-  input:not([type=checkbox]):not([type=file]), select { width: 100%; }
+  input:not([type=checkbox]):not([type=radio]):not([type=file]), select { width: 100%; }
   .review-head label.target select { width: 100%; }
   .review-head label.target .with-new { width: 100%; }
-  .place-dialog .kinds label { flex: 1 1 auto; justify-content: center; min-height: 44px; }
+  dialog .kinds label { flex: 1 1 auto; justify-content: center; min-height: 44px; }
   .row > button, .row > .button { flex: 1 1 auto; }
 
   .verse { grid-template-columns: 3.3rem 1fr auto; gap: 0.4rem; padding: 0.6rem 0.25rem; }

@@ -506,7 +506,7 @@ const placePicker = (kavya, selected) => html`<span class="with-new"><select nam
 let placeCtx = null;
 
 function placeForm(kavya, sargaId, sectionId) {
-  const kind = (k) => html`<label class="${k}"><input type="radio" name="kind" value="${k}" ${k === 'section' ? 'checked' : ''}> ${t(`place.${k}`)}</label>`;
+  const kind = (k) => html`<label class="${k}"><input type="radio" name="kind" value="${k}" ${k === 'section' ? 'checked' : ''}> <span>${t(`place.${k}`)}</span></label>`;
   return html`<h2>${t('place.title')}</h2>
     <form data-form="new-place" class="stack">
       <fieldset class="kinds"><legend>${t('place.what')}</legend>${['chapter', 'section', 'subsection'].map(kind)}</fieldset>
@@ -822,14 +822,45 @@ async function viewInstance() {
     ${inst.notes ? html`<details class="panel" ${cands.length ? '' : 'open'}><summary>${t('inst.notes')}</summary><pre class="notes dev">${inst.notes}</pre></details>` : ''}`;
 }
 
+/** Transcribe jobs still waiting or running, in every project (the shared library belongs to all). */
+async function activeIngests() {
+  const pids = snap.dirs('projects').filter((pid) => snap.has(M.paths.project(pid)));
+  const all = (await Promise.all(pids.map(async (pid) => (await loadInstances(pid)).map((i) => ({ ...i, pid }))))).flat();
+  return all.filter((i) => i.request.type === 'ingest' && (i.state === 'queued' || i.state === 'running'));
+}
+
+/** How far a source book is transcribed, and which pages jobs in progress are working on. */
+async function transcriptState(path, active) {
+  const done = M.transcribedPages(snap.list(M.transcriptDir(path)), path);
+  const info = await snap.json(M.transcriptInfo(path), null);
+  const total = Number(info?.total_pages) > 0 ? Number(info.total_pages) : null;
+  const firstPage = (i) => (M.parsePages(i.request.pages) || [])[0] ?? Infinity;
+  const jobs = active.filter((i) => i.request.source === path).sort((a, b) => firstPage(a) - firstPage(b));
+  const claimed = jobs.flatMap((i) => M.parsePages(i.request.pages) || []);
+  const claimedAll = jobs.some((i) => !String(i.request.pages || '').trim());
+  return { path, done, total, jobs, claimed, claimedAll };
+}
+
+function transcriptSummary(st) {
+  const n = st.done.length;
+  if (st.total && n >= st.total) return html`<span class="badge ok">${t('src.complete', { total: st.total })}</span>`;
+  const text = st.total ? t('src.progress', { n, total: st.total }) : n ? t('src.progressN', { n }) : t('src.notYet');
+  return html`<span class="tr-progress">${st.total ? html`<progress max="${st.total}" value="${n}"></progress>` : ''}
+    <span class="${n ? '' : 'muted'}">${text}</span>${n ? html` <small class="muted">(${M.formatPages(st.done)})</small>` : ''}</span>`;
+}
+
+const jobPagesLabel = (i) => String(i.request.pages || '').trim() || t('ingest.restShort');
+
 async function tabSources() {
-  const own = snap.list(M.paths.sources(ctx.pid)).filter((p) => !p.endsWith('.transcript.md') && !p.endsWith('.gitkeep'));
-  const shared = snap.list('Sources/Books_PDFs');
+  const own = snap.list(M.paths.sources(ctx.pid)).filter((p) => !M.isTranscriptFile(p) && !p.endsWith('.gitkeep'));
+  const shared = snap.list('Sources/Books_PDFs').filter((p) => !M.isTranscriptFile(p));
+  const active = await activeIngests();
+  const states = new Map(await Promise.all([...own, ...shared].map(async (p) => [p, await transcriptState(p, active)])));
   const row = (path) => {
-    const name = path.split('/').pop();
-    const transcript = snap.has(`${path}.transcript.md`);
-    return html`<li><span>${name}</span>
-      ${transcript ? html`<span class="badge ok">${t('src.transcribed')}</span>` : ''}
+    const st = states.get(path);
+    return html`<li><div class="src-main"><span class="src-name">${path.split('/').pop()}</span>
+        ${transcriptSummary(st)}
+        ${st.jobs.map((i) => html`<a class="badge running" href="${link('p', i.pid, 'i', i.iid)}">${t('src.active', { pages: jobPagesLabel(i) })}</a>`)}</div>
       <button data-action="ingest" data-path="${path}">${t('src.transcribe')}</button></li>`;
   };
   return html`<section class="panel">
@@ -845,6 +876,57 @@ async function tabSources() {
     <h2>${t('src.shared')}</h2>
     ${shared.length ? html`<ul class="files">${shared.map(row)}</ul>` : html`<p class="muted">${t('src.empty')}</p>`}
   </section>`;
+}
+
+/** The book the open transcribe dialog is about (from transcriptState). */
+let ingestCtx = null;
+
+/**
+ * Which pages the transcribe dialog would ask for: {spec, count, overwrite} where spec is a page
+ * list like "41-60" (empty = every page not yet transcribed, when the page count is unknown), or
+ * {error} / {none: true}.
+ */
+function ingestPlan(form) {
+  const f = form.elements;
+  const st = ingestCtx;
+  const mode = f.mode.value;
+  if (st.claimedAll) return { none: true };
+  if (mode === 'next') {
+    const n = parseInt(f.count.value, 10);
+    if (!(n > 0)) return { error: t('ingest.badCount') };
+    const pages = M.nextPages({ done: st.done, claimed: st.claimed, count: n, total: st.total });
+    return pages.length ? { spec: M.formatPages(pages), count: pages.length, overwrite: false } : { none: true };
+  }
+  if (mode === 'rest') {
+    if (!st.total) return { spec: '', count: null, overwrite: false };
+    const pages = M.nextPages({ done: st.done, claimed: st.claimed, count: Infinity, total: st.total });
+    return pages.length ? { spec: M.formatPages(pages), count: pages.length, overwrite: false } : { none: true };
+  }
+  const asked = M.parsePages(f.pages.value, st.total || 100000);
+  if (!asked || !asked.length) return { error: t(st.total ? 'ingest.badPagesMax' : 'ingest.badPages', { total: st.total }) };
+  const overwrite = f.overwrite.checked;
+  const skip = new Set([...st.claimed, ...(overwrite ? [] : st.done)]);
+  const pages = asked.filter((p) => !skip.has(p));
+  if (!pages.length) return { none: true };
+  return { spec: M.formatPages(pages), count: pages.length, overwrite, left: asked.length - pages.length };
+}
+
+/** Show the fields for the chosen way of picking pages, and say which pages Claude will do. */
+function syncIngestForm(form) {
+  const mode = form.elements.mode.value;
+  for (const el of form.querySelectorAll('[data-for]')) {
+    const on = el.dataset.for === mode;
+    el.hidden = !on;
+    for (const input of el.querySelectorAll('input')) input.disabled = !on;
+  }
+  const plan = ingestPlan(form);
+  const preview = form.querySelector('.ingest-preview');
+  preview.className = `ingest-preview ${plan.error || plan.none ? 'problems' : ''}`;
+  if (plan.error) preview.textContent = plan.error;
+  else if (plan.none) preview.textContent = t('ingest.nothing');
+  else if (!plan.spec) preview.textContent = t('ingest.previewAll');
+  else preview.textContent = t('ingest.preview', { pages: plan.spec, n: plan.count }) + (plan.left ? ` ${t('ingest.skipped', { n: plan.left })}` : '');
+  form.querySelector('button.primary').disabled = Boolean(plan.error || plan.none);
 }
 
 async function tabSkills(project) {
@@ -1247,10 +1329,13 @@ const forms = {
 
   async ingest(form, data) {
     const path = data.get('path');
-    const pages = data.get('pages').trim();
+    const plan = ingestPlan(form);
+    if (plan.error || plan.none) return toast(plan.error || t('ingest.nothing'), 'error');
+    const pages = plan.spec;
+    const shown = pages.length > 40 ? `${pages.slice(0, 40)}…` : pages;
     const base = {
-      type: 'ingest', title: `Transcribe ${path.split('/').pop()}${pages ? ` pp. ${pages}` : ''}`,
-      source: path, pages, instructions: data.get('instructions').trim(), skills: [], context: {}, parent: null,
+      type: 'ingest', title: `Transcribe ${path.split('/').pop()} pp. ${shown || 'all remaining'}`,
+      source: path, pages, overwrite: plan.overwrite, instructions: data.get('instructions').trim(), skills: [], context: {}, parent: null,
     };
     await act(t('act.send'), async () => {
       const { sha, ids } = await createJobs(ctx.pid, base, 1);
@@ -1486,13 +1571,25 @@ const actions = {
     });
   },
 
-  ingest(el) {
-    openDialog(html`<h2>${t('ingest.title')}</h2>
-      <p class="path">${el.dataset.path}</p>
-      <form data-form="ingest" class="stack"><input type="hidden" name="path" value="${el.dataset.path}">
-        <label>${t('ingest.pages')} <small>${t('ingest.pagesHint')}</small><input name="pages" placeholder="${t('ingest.all')}"></label>
+  async ingest(el) {
+    const path = el.dataset.path;
+    ingestCtx = await transcriptState(path, await activeIngests());
+    const st = ingestCtx;
+    const mode = (k) => html`<label><input type="radio" name="mode" value="${k}" ${k === 'next' ? 'checked' : ''}> <span>${t(`ingest.${k}`)}</span></label>`;
+    const d = openDialog(html`<h2>${t('ingest.title')}</h2>
+      <p class="path">${path.split('/').pop()}</p>
+      <p>${transcriptSummary(st)}</p>
+      ${st.jobs.length ? html`<p class="note">${t('ingest.busy', { pages: st.claimedAll ? t('ingest.restShort') : M.formatPages(st.claimed) })}</p>` : ''}
+      <form data-form="ingest" class="stack"><input type="hidden" name="path" value="${path}">
+        <fieldset class="kinds"><legend>${t('ingest.which')}</legend>${['next', 'range', 'rest'].map(mode)}</fieldset>
+        <label data-for="next">${t('ingest.count')} <small>${t('ingest.countHint')}</small>
+          <input name="count" type="number" inputmode="numeric" min="1" step="1" value="20"></label>
+        <label data-for="range">${t('ingest.pages')} <small>${t('ingest.pagesHint')}</small><input name="pages" autocomplete="off"></label>
+        <label class="check" data-for="range"><input type="checkbox" name="overwrite"> ${t('ingest.overwrite')}</label>
+        <p class="ingest-preview"></p>
         <label>${t('ingest.notes')}<textarea name="instructions" rows="2" placeholder="${t('ingest.notesPlaceholder')}"></textarea></label>
         ${dialogButtons(t('gen.send'))}</form>`);
+    syncIngestForm(d.querySelector('form'));
   },
 
   async undo(el) {
@@ -1558,6 +1655,7 @@ document.addEventListener('input', (e) => {
   const f = e.target.closest('form');
   if (f) f.dataset.dirty = '1';
   if (f?.dataset.form === 'new-place') syncPlaceForm(f);
+  if (f?.dataset.form === 'ingest') syncIngestForm(f);
 });
 document.addEventListener('change', (e) => {
   if (e.target.name === 'cand') updateBulkBar();
@@ -1567,6 +1665,8 @@ document.addEventListener('change', (e) => {
   }
   const f = e.target.closest('form[data-form=new-place]');
   if (f) syncPlaceForm(f);
+  const g = e.target.closest('form[data-form=ingest]');
+  if (g) syncIngestForm(g);
 });
 
 $('#lang-toggle').addEventListener('click', (e) => {
