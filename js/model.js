@@ -617,3 +617,26 @@ export function studyStatus(kaviId, studies, instances) {
 export function nextStudy(studies, status) {
   return studies.find((s) => status.get(s.id)?.state === 'todo') || null;
 }
+
+// ---------------------------------------------------------------- automatic studies
+/** How often the automatic study may run (hours between studies; 0 = off), as offered on the website. */
+export const AUTO_EVERY = [0, 12, 24, 48, 72, 168];
+/** When the scheduled workflow checks (UTC hours and minute; see .github/workflows/auto-study.yml). */
+export const AUTO_CHECKS = { hours: [2, 14], minute: 30 };
+const SLACK_MS = 2 * 3600e3; // tools/auto_study.py starts a study up to 2 h early
+
+/** The next scheduled check that will start a study, as a Date, or null when switched off. */
+export function nextAutoRun(settings, lastIso, now = new Date()) {
+  const every = Number(settings?.every_hours) || 0;
+  if (!settings?.enabled || every <= 0) return null;
+  const last = Date.parse(lastIso || '');
+  const earliest = Number.isFinite(last) ? last + every * 3600e3 - SLACK_MS : now.getTime();
+  const from = new Date(Math.max(now.getTime(), earliest));
+  for (let day = 0; day < 10; day++) {
+    for (const h of AUTO_CHECKS.hours) {
+      const slot = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + day, h, AUTO_CHECKS.minute);
+      if (slot >= from.getTime()) return new Date(slot);
+    }
+  }
+  return null;
+}

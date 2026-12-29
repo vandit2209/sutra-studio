@@ -342,6 +342,24 @@ ol.versions .row button { font-size: 0.85rem; }
 .ver-body:empty { display: none; }
 pre.ver-text { max-height: 50vh; overflow: auto; background: #faf7f0; border: 1px solid var(--line); border-radius: 6px; padding: 0.6rem; margin: 0; }
 
+/* Kavis: automatic learning, coverage grid, study history */
+.auto-panel { border-left: 4px solid var(--accent); }
+label.inline { flex-direction: row; align-items: center; gap: 0.5rem; }
+.cov-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table.coverage { border-collapse: collapse; min-width: 100%; font-size: 0.88rem; }
+table.coverage th, table.coverage td { border: 1px solid var(--line); padding: 0.35rem 0.45rem; text-align: center; }
+table.coverage thead th { font-weight: 600; color: var(--muted); vertical-align: bottom; min-width: 3.2rem; line-height: 1.25; }
+table.coverage tbody th { text-align: left; white-space: nowrap; font-weight: 400; }
+table.coverage tbody th a { text-decoration: none; font-weight: 600; }
+td.cov { font-weight: 600; min-width: 2.4rem; }
+td.cov.l0 { color: #b9b1a2; background: #fbf8f2; }
+td.cov.l1 { background: #f6e7cf; }
+td.cov.l2 { background: #e4eedb; color: var(--ok); }
+td.cov.l3 { background: #c9e2cc; color: var(--ok); }
+ul.study-history { list-style: none; padding: 0; margin: 0; }
+ul.study-history li { display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
+ul.study-history li > div { min-width: 0; overflow-wrap: anywhere; }
+
 #toasts { position: fixed; bottom: 1rem; right: 1rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 30; max-width: min(440px, 92vw); pointer-events: none; }
 .toast { background: var(--ink); color: #fff; padding: 0.6rem 0.9rem; border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2); }
 .toast.ok { background: var(--ok); }

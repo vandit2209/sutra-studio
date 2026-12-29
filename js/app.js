@@ -218,8 +218,13 @@ async function loadInstance(pid, iid, { full = false } = {}) {
     snap.json(f('review.json'), {}),
     full ? snap.text(f('notes.md')) : null,
   ]);
-  const named = Boolean(request.title?.trim() || candidates?.title?.trim());
-  return { iid, request, status, candidates, review, notes, state: M.displayState(status), title: M.jobTitle(request, candidates), named, progress: M.progress(candidates) };
+  // An automatic study says in choice.json which poet and passage Claude picked.
+  const choice = request.type === 'study' && !request.kavi ? await snap.json(f('choice.json'), null) : null;
+  const named = Boolean(request.title?.trim() || candidates?.title?.trim() || choice?.title?.trim());
+  return {
+    iid, request, status, candidates, review, notes, choice, kavi: request.kavi || choice?.kavi || '',
+    state: M.displayState(status), title: M.jobTitle(request, candidates || choice), named, progress: M.progress(candidates),
+  };
 }
 
 async function loadInstances(pid) {
@@ -626,7 +631,7 @@ async function tabGenerate(project, kavya) {
 
 /** Status badge; a finished instructions change is already applied, so it says so. */
 function stateBadge(state, type) {
-  const label = state === 'done' && type === 'instruct' ? t('state.applied') : tv('state', state);
+  const label = state === 'done' && (type === 'instruct' || type === 'study') ? t('state.applied') : tv('state', state);
   return html`<span class="badge ${state}">${label}</span>`;
 }
 
@@ -755,14 +760,14 @@ async function viewInstance() {
     if (after != null) changes = instructChanges(ctx.iid, before || '', after, current);
   }
   let kavi = null;
-  if (r.type === 'study' && r.kavi) {
-    kavi = await snap.json(M.kaviPaths.meta(r.kavi), { id: r.kavi, name: r.kavi });
+  if (r.type === 'study' && inst.kavi) {
+    kavi = await snap.json(M.kaviPaths.meta(inst.kavi), { id: inst.kavi, name: inst.kavi });
     if (inst.state === 'done') {
       const f = (name) => M.paths.file(ctx.pid, ctx.iid, name);
-      const [before, after, current] = await Promise.all([snap.text(f('profile.before.md')), snap.text(f('profile.after.md')), snap.text(M.kaviPaths.profile(r.kavi))]);
+      const [before, after, current] = await Promise.all([snap.text(f('profile.before.md')), snap.text(f('profile.after.md')), snap.text(M.kaviPaths.profile(inst.kavi))]);
       if (after != null) {
         changes = instructChanges(ctx.iid, before || '', after, current, {
-          title: t('study.changes'), restore: 'restore-profile', more: link('p', ctx.pid, 'kavis', r.kavi), moreLabel: t('study.open', { name: kavi.name }),
+          title: t('study.changes'), restore: 'restore-profile', more: link('p', ctx.pid, 'kavis', inst.kavi), moreLabel: t('study.open', { name: kavi.name }),
         });
       }
     }
@@ -783,6 +788,11 @@ async function viewInstance() {
     ${styleModels ? html`<dt>${t('gen.kavis')}</dt><dd class="dev">${styleModels}</dd>` : ''}
     ${kavi ? html`<dt>${t('f.kavi')}</dt><dd><a class="dev" href="${link('p', ctx.pid, 'kavis', kavi.id)}">${kavi.name}</a> <small class="muted">${kavi.name_en || ''}</small></dd>` : ''}
     ${r.work ? html`<dt>${t('f.work')}</dt><dd class="dev">${r.work}</dd>` : ''}
+    ${r.type === 'study' && r.auto ? html`<dt>${t('auto.chosen')}</dt><dd>${inst.choice
+    ? html`<span class="dev">${inst.choice.work || ''}${inst.choice.passage ? `, ${inst.choice.passage}` : ''}</span>
+        ${(inst.choice.aspects || []).length ? html`<br><small>${(inst.choice.aspects || []).map((n) => t(`aspect.${n}`)).join(', ')}</small>` : ''}
+        ${inst.choice.why ? html`<br><small class="muted">${inst.choice.why}</small>` : ''}`
+    : html`<span class="muted">${t('auto.choosing')}</span>`}</dd>` : ''}
     ${r.parent ? html`<dt>${t('f.context')}</dt><dd>${th('f.continues', { link: parentLink })}
        ${r.parent.candidates?.length ? t('f.candidates', { ids: r.parent.candidates.join(', ') }) : ''}</dd>` : ''}
     <dt>${t('f.requested')}</dt><dd>${t('f.byWhen', { when: when(r.created_at), who: r.created_by || '?' })}</dd>
@@ -947,43 +957,92 @@ const studyBadge = (st) => {
   return html`<span class="badge">${t('study.todo')}</span>`;
 };
 
+/** All study jobs (automatic and by hand) of every project, newest first. */
+async function studyJobs() {
+  return (await allInstances()).filter((i) => i.request.type === 'study').sort((a, b) => b.iid.localeCompare(a.iid));
+}
+
+/** One line of the study history: when, which poet, what, and how it went. */
+function studyLine(i, kavis) {
+  const k = kavis.find((x) => x.id === i.kavi);
+  const aspects = (i.choice?.aspects || []).map((n) => t(`aspect.${n}`)).join(', ');
+  return html`<li><div>
+      <a href="${link('p', i.pid, 'i', i.iid)}" class="dev">${i.title || t('auto.pending')}</a>
+      <br><small class="muted">${when(i.request.created_at)} · ${k ? html`<span class="dev">${k.name}</span>` : t('auto.choosing')}
+        ${aspects ? ` · ${aspects}` : ''} · ${i.request.auto ? t('auto.byClaude') : t('auto.byHand', { who: i.request.created_by || '?' })}</small></div>
+    ${stateBadge(i.state, 'study')}</li>`;
+}
+
+/** Poets × the eight aspects: how many cited examples back each observation. */
+function coverageGrid(kavis, coverage) {
+  const cell = (k, a) => {
+    const c = coverage.get(k.id)?.aspects?.[a] || { examples: 0, works: [], metres: [] };
+    const level = c.examples === 0 ? 0 : c.examples < 3 ? 1 : c.examples < 6 ? 2 : 3;
+    const tip = c.examples ? `${c.works.join(', ')}${c.metres.length ? ` · ${c.metres.join(', ')}` : ''}` : t('kavi.notStudiedShort');
+    return html`<td class="cov l${level}" title="${tip}">${c.examples || '·'}</td>`;
+  };
+  const aspects = ['1', '2', '3', '4', '5', '6', '7', '8'];
+  return html`<div class="cov-wrap"><table class="coverage">
+    <thead><tr><th></th>${aspects.map((a) => html`<th title="${t(`aspect.${a}.long`)}"><span>${a}. ${t(`aspect.${a}`)}</span></th>`)}</tr></thead>
+    <tbody>${kavis.map((k) => html`<tr><th><a class="dev" href="${link('p', ctx.pid, 'kavis', k.id)}">${k.name}</a><br><small class="muted">${k.name_en}</small></th>
+      ${aspects.map((a) => cell(k, a))}</tr>`)}</tbody></table></div>
+    <p class="muted small">${t('kavi.gridHint')}</p>`;
+}
+
+async function loadCoverage(kavis) {
+  return new Map(await Promise.all(kavis.map(async (k) => [k.id, await snap.json(`kavis/${k.id}/coverage.json`, null)])));
+}
+
 async function tabKavis() {
-  const [kavis, instances] = await Promise.all([loadKavis(), allInstances()]);
-  const cards = kavis.map((k) => {
-    const status = M.studyStatus(k.id, k.studies, instances);
-    const done = [...status.values()].filter((s) => s.state === 'done').length;
-    const active = [...status.values()].filter((s) => s.state === 'active').length;
-    return html`<a class="card kavi-card" href="${link('p', ctx.pid, 'kavis', k.id)}">
-      <h2 class="dev">${k.name}</h2>
-      <p class="muted">${k.name_en}${k.tradition ? ` · ${t(`kavi.tradition.${k.tradition}`)}` : ''}</p>
-      <p class="dev small">${k.works.join(' · ')}</p>
-      <p>${t('kavi.studiesDone', { n: done, total: k.studies.length })}
-        ${active ? html`<span class="badge running">${t('kavi.studying', { n: active })}</span>` : ''}</p>
-    </a>`;
-  });
-  return html`<p class="muted hint">${t('kavi.intro')}</p>
-    <div class="cards">${cards.length ? cards : html`<p class="muted">${t('kavi.none')}</p>`}</div>
-    <section class="panel narrow">
-      <h2>${t('kavi.add')}</h2>
+  const [kavis, jobs, settings, compare] = await Promise.all([loadKavis(), studyJobs(), snap.json('kavis/auto.json', {}), snap.text('kavis/COMPARE.md')]);
+  const coverage = await loadCoverage(kavis);
+  const lastAuto = jobs.find((i) => i.request.auto);
+  const running = jobs.find((i) => i.request.auto && (i.state === 'queued' || i.state === 'running'));
+  const every = settings.enabled ? Number(settings.every_hours) || 0 : 0;
+  const next = M.nextAutoRun(settings, lastAuto?.request.created_at);
+  const compared = Boolean(compare) && compare.split(/^## /m).slice(1).some((sec) => !/Not studied yet/.test(sec));
+  return html`<section class="panel auto-panel">
+      <div class="row spread"><h2>${t('auto.title')}</h2>
+        <button class="primary" data-action="learn-now" ${running ? 'disabled' : ''}>${t('auto.learnNow')}</button></div>
+      <p>${every ? t('auto.on', { every: t(`auto.every.${every}`) }) : t('auto.off')}
+        ${next ? html`<br><small class="muted">${t('auto.next', { when: when(next) })}</small>` : ''}</p>
+      ${running ? html`<p class="note">${t('auto.running')} <a href="${link('p', running.pid, 'i', running.iid)}">${running.title || t('auto.pending')}</a></p>` : ''}
+      <form data-form="auto-settings" class="row">
+        <label class="inline">${t('auto.how')}
+          <select name="every">${M.AUTO_EVERY.map((h) => html`<option value="${h}" ${h === every ? 'selected' : ''}>${t(`auto.every.${h}`)}</option>`)}</select></label>
+        <button>${t('save')}</button>
+      </form>
+      <p class="muted small">${t('auto.explain')}</p>
+    </section>
+    <section class="panel">
+      <h2>${t('kavi.grid')}</h2>
+      ${coverageGrid(kavis, coverage)}
+    </section>
+    <details class="panel" ${compared ? 'open' : ''}><summary>${t('kavi.compare')}</summary><div class="md">${mdLite(compare || '')}</div></details>
+    <section class="panel">
+      <h2>${t('auto.history')}</h2>
+      ${jobs.length ? html`<ul class="study-history">${jobs.slice(0, 15).map((i) => studyLine(i, kavis))}</ul>` : html`<p class="muted">${t('auto.none')}</p>`}
+    </section>
+    <details class="panel"><summary>${t('kavi.add')}</summary>
       <form data-form="add-kavi" class="stack">
         <label>${t('kavi.name')} <small>${t('kavi.nameHint')}</small><input name="name" required class="dev" placeholder="e.g. हरिचन्द्रः"></label>
         <label>${t('kavi.nameEn')}<input name="name_en" required placeholder="e.g. Haricandra"></label>
         <label>${t('kavi.works')} <small>${t('kavi.worksHint')}</small><input name="works" class="dev" placeholder="e.g. धर्मशर्माभ्युदयम्"></label>
         <label>${t('kavi.tradition')}<select name="tradition"><option value="classical">${t('kavi.tradition.classical')}</option><option value="jain">${t('kavi.tradition.jain')}</option></select></label>
         <button class="primary">${t('kavi.addButton')}</button>
-      </form>
-    </section>`;
+      </form></details>`;
 }
 
 async function viewKavi(id) {
   const kavis = await loadKavis();
   const k = kavis.find((x) => x.id === id);
   if (!k) return html`<p>${t('err.notFound')} <a href="${link('p', ctx.pid, 'kavis')}">${t('tab.kavis')}</a></p>`;
-  const [instances, profile, examples, sources, log] = await Promise.all([
-    allInstances(), snap.text(M.kaviPaths.profile(id)), snap.text(M.kaviPaths.examples(id)), snap.text(M.kaviPaths.sources(id)), snap.text(M.kaviPaths.log(id)),
+  const [jobs, profile, examples, sources, log, coverage] = await Promise.all([
+    studyJobs(), snap.text(M.kaviPaths.profile(id)), snap.text(M.kaviPaths.examples(id)), snap.text(M.kaviPaths.sources(id)),
+    snap.text(M.kaviPaths.log(id)), snap.json(`kavis/${id}/coverage.json`, null),
   ]);
-  const status = M.studyStatus(id, k.studies, instances);
-  const next = M.nextStudy(k.studies, status);
+  const status = M.studyStatus(id, k.studies, jobs);
+  const mine = jobs.filter((i) => i.kavi === id);
   const rows = k.studies.map((s) => {
     const st = status.get(s.id);
     return html`<li class="study ${st.state}">
@@ -997,10 +1056,19 @@ async function viewKavi(id) {
       <h2 class="dev">${k.name} <small class="muted">${k.name_en}</small></h2>
       <p class="dev">${k.works.join(' · ')}</p>
       ${k.note ? html`<p class="note">${k.note}</p>` : ''}
+      ${coverageGrid([k], new Map([[id, coverage]]))}
     </section>
+    <section class="panel style-guide">
+      <h2>${t('kavi.profile')}</h2>
+      <div class="md">${mdLite(profile || '')}</div>
+    </section>
+    <details class="panel"><summary>${t('kavi.examples')}</summary><div class="md">${mdLite(examples || '')}</div></details>
     <section class="panel">
-      <div class="row spread"><h2>${t('study.list')}</h2>
-        ${next ? html`<button class="primary" data-action="study" data-kavi="${id}" data-study="${next.id}">${t('study.next')}</button>` : ''}</div>
+      <h2>${t('auto.history')}</h2>
+      ${mine.length ? html`<ul class="study-history">${mine.map((i) => studyLine(i, kavis))}</ul>` : html`<p class="muted">${t('auto.noneHere')}</p>`}
+    </section>
+    <details class="panel"><summary>${t('study.suggested')}</summary>
+      <p class="muted small">${t('study.suggestedHint')}</p>
       <ul class="studies">${rows}</ul>
       <details class="add-study"><summary>${t('study.add')}</summary>
         <form data-form="add-study" class="stack"><input type="hidden" name="kavi" value="${id}">
@@ -1008,12 +1076,7 @@ async function viewKavi(id) {
           <label>${t('study.theme')} <small>${t('study.themeHint')}</small><textarea name="theme" rows="2" required></textarea></label>
           <button class="primary">${t('study.addButton')}</button>
         </form></details>
-    </section>
-    <section class="panel style-guide">
-      <h2>${t('kavi.profile')}</h2>
-      <div class="md">${mdLite(profile || '')}</div>
-    </section>
-    <details class="panel"><summary>${t('kavi.examples')}</summary><div class="md">${mdLite(examples || '')}</div></details>
+    </details>
     <details class="panel"><summary>${t('kavi.sources')}</summary><div class="md">${mdLite(sources || '')}</div></details>
     <details class="panel"><summary>${t('kavi.log')}</summary><div class="md">${mdLite(log || '')}</div></details>`;
 }
@@ -1522,6 +1585,14 @@ const forms = {
     });
   },
 
+  async 'auto-settings'(form, data) {
+    const every = Number(data.get('every')) || 0;
+    await act(t('act.autoSettings'), () => repo.commit(`studio: automatic study ${every ? `every ${every} h` : 'off'}`, async (s) => {
+      const cur = await s.json('kavis/auto.json', {});
+      return [{ path: 'kavis/auto.json', json: { ...cur, enabled: every > 0, every_hours: every || cur.every_hours || 24, project: cur.project || ctx.pid, updated_at: M.nowIso(), updated_by: me() } }];
+    }));
+  },
+
   async 'add-study'(form, data) {
     const kaviId = data.get('kavi');
     const work = data.get('work').trim();
@@ -1767,6 +1838,19 @@ const actions = {
     }));
   },
 
+  async 'learn-now'() {
+    const base = {
+      type: 'study', auto: true, title: '', kavi: '', study: '', work: '',
+      brief: 'Automatic study: Claude chooses the poet, aspect and passage from the gaps in kavis/*/coverage.json.',
+      instructions: '', skills: [], context: {}, parent: null,
+    };
+    await act(t('act.send'), async () => {
+      const { sha, ids } = await createJobs(ctx.pid, base, 1);
+      navigateAfter(link('p', ctx.pid, 'i', ids[0]));
+      return sha;
+    });
+  },
+
   async study(el) {
     const kaviId = el.dataset.kavi;
     const [meta, studies] = await Promise.all([snap.json(M.kaviPaths.meta(kaviId), { name: kaviId }), snap.json(M.kaviPaths.studies(kaviId), [])]);
@@ -1782,8 +1866,8 @@ const actions = {
 
   async 'restore-profile'(el) {
     const iid = el.dataset.iid;
-    const { request: r } = await loadInstance(ctx.pid, iid);
-    const path = M.kaviPaths.profile(r.kavi);
+    const inst = await loadInstance(ctx.pid, iid);
+    const path = M.kaviPaths.profile(inst.kavi);
     const f = (name) => M.paths.file(ctx.pid, iid, name);
     const [after, current] = await Promise.all([snap.text(f('profile.after.md')), snap.text(path)]);
     const later = normText(current) !== normText(after);
