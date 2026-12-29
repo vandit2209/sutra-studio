@@ -895,6 +895,7 @@ const jobPagesLabel = (i) => String(i.request.pages || '').trim() || t('ingest.r
 async function tabSources() {
   const own = snap.list(M.paths.sources(ctx.pid)).filter((p) => !M.isTranscriptFile(p) && !p.endsWith('.gitkeep'));
   const shared = snap.list('Sources/Books_PDFs').filter((p) => !M.isTranscriptFile(p));
+  const texts = snap.list('Sources/Texts').filter((p) => p.endsWith('.txt'));
   const active = await activeIngests();
   const states = new Map(await Promise.all([...own, ...shared].map(async (p) => [p, await transcriptState(p, active)])));
   const row = (path) => {
@@ -913,6 +914,11 @@ async function tabSources() {
     </form>
     <p class="muted">${t('src.hint')}</p>
   </section>
+  ${texts.length ? html`<section class="panel">
+    <h2>${t('src.texts')}</h2>
+    <p class="muted small">${t('src.textsHint')}</p>
+    <ul class="files">${texts.map((p) => html`<li><span>${p.split('/').pop()}</span> <span class="badge ok">${t('src.ready')}</span></li>`)}</ul>
+  </section>` : ''}
   <section class="panel">
     <h2>${t('src.shared')}</h2>
     ${shared.length ? html`<ul class="files">${shared.map(row)}</ul>` : html`<p class="muted">${t('src.empty')}</p>`}
@@ -964,14 +970,36 @@ async function studyJobs() {
 }
 
 /** One line of the study history: when, which poet, what, and how it went. */
-function studyLine(i, kavis) {
+function studyLine(i, kavis, { poet = true } = {}) {
   const k = kavis.find((x) => x.id === i.kavi);
   const aspects = (i.choice?.aspects || []).map((n) => t(`aspect.${n}`)).join(', ');
+  const how = !i.request.auto ? t('auto.byHand', { who: i.request.created_by || '?' })
+    : i.request.trigger === 'learn-now' ? t('auto.byLearnNow') : i.request.trigger === 'instructions' ? t('auto.byInstructions') : t('auto.bySchedule');
   return html`<li><div>
       <a href="${link('p', i.pid, 'i', i.iid)}" class="dev">${i.title || t('auto.pending')}</a>
-      <br><small class="muted">${when(i.request.created_at)} · ${k ? html`<span class="dev">${k.name}</span>` : t('auto.choosing')}
-        ${aspects ? ` · ${aspects}` : ''} · ${i.request.auto ? t('auto.byClaude') : t('auto.byHand', { who: i.request.created_by || '?' })}</small></div>
+      <br><small class="muted">${when(i.request.created_at)}${poet ? html` · ${k ? html`<span class="dev">${k.name}</span>` : t('auto.choosing')}` : ''}
+        ${aspects ? ` · ${aspects}` : ''} · ${how}</small>
+      ${i.status?.message ? html`<br><small>${i.status.message}</small>` : ''}</div>
     ${stateBadge(i.state, 'study')}</li>`;
+}
+
+/** The studies grouped under each poet, with those still choosing a poet first. */
+function studiesByPoet(jobs, kavis) {
+  const choosing = jobs.filter((i) => !i.kavi);
+  const skipped = new Map(); // poet → the latest reason a study passed it over
+  for (const i of jobs) for (const s of i.choice?.skipped || []) if (s?.kavi && !skipped.has(s.kavi)) skipped.set(s.kavi, { reason: s.reason, at: i.request.created_at });
+  const group = (k) => {
+    const mine = jobs.filter((i) => i.kavi === k.id);
+    const sk = skipped.get(k.id);
+    return html`<section class="kavi-jobs">
+      <h3><a class="dev" href="${link('p', ctx.pid, 'kavis', k.id)}">${k.name}</a> <small class="muted">${k.name_en} · ${mine.length === 1 ? t('auto.count1') : t('auto.count', { n: mine.length })}</small></h3>
+      ${mine.length ? html`<ul class="study-history">${mine.map((i) => studyLine(i, kavis, { poet: false }))}</ul>` : html`<p class="muted small">${t('auto.noneHere')}</p>`}
+      ${sk ? html`<p class="small skipped">${t('auto.skipped', { when: when(sk.at), reason: sk.reason || '' })}</p>` : ''}
+    </section>`;
+  };
+  return html`${choosing.length ? html`<section class="kavi-jobs"><h3>${t('auto.choosingGroup')}</h3>
+      <ul class="study-history">${choosing.map((i) => studyLine(i, kavis, { poet: false }))}</ul></section>` : ''}
+    ${kavis.map(group)}`;
 }
 
 /** Poets × the eight aspects: how many cited examples back each observation. */
@@ -1011,7 +1039,8 @@ async function tabKavis() {
       <p>${every ? t('auto.on', { every: t(`auto.every.${every}`) }) : t('auto.off')}
         ${next ? html`<br><small class="muted">${t('auto.next', { when: when(next) })}</small>` : ''}
         ${every ? html`<br><small class="muted">${t('auto.signal')}</small>` : ''}</p>
-      ${running ? html`<p class="note">${t('auto.running')} <a href="${link('p', running.pid, 'i', running.iid)}">${running.title || t('auto.pending')}</a></p>` : ''}
+      ${running ? html`<p class="note">${t('auto.running')} <a href="${link('p', running.pid, 'i', running.iid)}">${running.title || t('auto.pending')}</a> ${stateBadge(running.state, 'study')}
+        <br><small>${t('auto.learnNowWait')}</small></p>` : html`<p class="muted small">${t('auto.learnNowHint')}</p>`}
       <form data-form="auto-settings" class="row">
         <label class="inline">${t('auto.how')}
           <select name="every">${M.AUTO_EVERY.map((h) => html`<option value="${h}" ${h === every ? 'selected' : ''}>${t(`auto.every.${h}`)}</option>`)}</select></label>
@@ -1025,11 +1054,12 @@ async function tabKavis() {
       <h2>${t('kavi.grid')}</h2>
       ${coverageGrid(kavis, coverage)}
     </section>
-    <details class="panel" ${compared ? 'open' : ''}><summary>${t('kavi.compare')}</summary><div class="md">${mdLite(compare || '')}</div></details>
     <section class="panel">
-      <h2>${t('auto.history')}</h2>
-      ${jobs.length ? html`<ul class="study-history">${jobs.slice(0, 15).map((i) => studyLine(i, kavis))}</ul>` : html`<p class="muted">${t('auto.none')}</p>`}
+      <h2>${t('auto.byPoet')}</h2>
+      ${jobs.length ? '' : html`<p class="muted">${t('auto.none')}</p>`}
+      ${studiesByPoet(jobs, kavis)}
     </section>
+    <details class="panel" ${compared ? 'open' : ''}><summary>${t('kavi.compare')}</summary><div class="md">${mdLite(compare || '')}</div></details>
     <details class="panel"><summary>${t('kavi.add')}</summary>
       <form data-form="add-kavi" class="stack">
         <label>${t('kavi.name')} <small>${t('kavi.nameHint')}</small><input name="name" required class="dev" placeholder="e.g. हरिचन्द्रः"></label>
@@ -1072,7 +1102,7 @@ async function viewKavi(id) {
     <details class="panel"><summary>${t('kavi.examples')}</summary><div class="md">${mdLite(examples || '')}</div></details>
     <section class="panel">
       <h2>${t('auto.history')}</h2>
-      ${mine.length ? html`<ul class="study-history">${mine.map((i) => studyLine(i, kavis))}</ul>` : html`<p class="muted">${t('auto.noneHere')}</p>`}
+      ${mine.length ? html`<ul class="study-history">${mine.map((i) => studyLine(i, kavis, { poet: false }))}</ul>` : html`<p class="muted">${t('auto.noneHere')}</p>`}
     </section>
     <details class="panel"><summary>${t('study.suggested')}</summary>
       <p class="muted small">${t('study.suggestedHint')}</p>
@@ -1847,7 +1877,7 @@ const actions = {
 
   async 'learn-now'() {
     const base = {
-      type: 'study', auto: true, title: '', kavi: '', study: '', work: '',
+      type: 'study', auto: true, trigger: 'learn-now', title: '', kavi: '', study: '', work: '',
       brief: 'Automatic study: Claude chooses the poet, aspect and passage from the gaps in kavis/*/coverage.json.',
       instructions: '', skills: [], context: {}, parent: null,
     };
