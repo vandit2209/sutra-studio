@@ -406,6 +406,18 @@ export function progress(candidates) {
   return { written, total, partial: written < total };
 }
 
+/** The kinds of job, as the Instances tab groups and filters them. */
+export const JOB_CATEGORIES = ['verses', 'studies', 'instructions', 'transcription'];
+
+/** Which kind a job is: verses (compose, revise), studies, instructions or transcription. */
+export function jobCategory(type) {
+  if (!type || type === 'compose' || type === 'revise') return 'verses'; // a request without a type is a compose (schema 1)
+  if (type === 'study') return 'studies';
+  if (type === 'instruct') return 'instructions';
+  if (type === 'ingest') return 'transcription';
+  return 'other';
+}
+
 export function reviewCounts(candidates, review) {
   const counts = { total: 0, approved: 0, rejected: 0, pending: 0 };
   for (const c of candidates?.candidates || []) {

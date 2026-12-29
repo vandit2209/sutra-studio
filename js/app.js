@@ -657,11 +657,22 @@ function stateBadge(state, type) {
 
 const countsText = (c) => t('inst.counts', { a: c.approved, r: c.rejected, p: c.pending });
 
+/** A job's kind as a coloured tag (Verses, Poet studies, Instructions, Transcription). */
+const categoryTag = (type) => { const c = M.jobCategory(type); return html`<span class="tag cat-${c}">${t(`cat.${c}`)}</span>`; };
+
 async function tabInstances() {
-  const instances = await loadInstances(ctx.pid);
-  if (!instances.length) return html`<p class="muted">${t('inst.none')} <a href="${link('p', ctx.pid, 'generate')}">${t('inst.start')}</a>.</p>`;
+  const all = await loadInstances(ctx.pid);
+  if (!all.length) return html`<p class="muted">${t('inst.none')} <a href="${link('p', ctx.pid, 'generate')}">${t('inst.start')}</a>.</p>`;
+  // ?kind= keeps the filter in the address, so a filtered list can be bookmarked or shared.
+  const kind = ctx.query.get('kind') || 'all';
+  const count = (c) => all.filter((i) => M.jobCategory(i.request.type) === c).length;
+  const kinds = [...M.JOB_CATEGORIES, 'other'].filter((c) => count(c) > 0 || c === kind);
+  const chip = (c, n) => html`<a class="chip ${c === kind ? 'active' : ''} ${c === 'all' ? '' : `cat-${c}`}" href="${link('p', ctx.pid, 'instances')}${c === 'all' ? '' : `?kind=${c}`}">${t(`cat.${c}`)} <b>${n}</b></a>`;
+  const instances = kind === 'all' ? all : all.filter((i) => M.jobCategory(i.request.type) === kind);
   const cols = { title: t('inst.title'), created: t('inst.created'), type: t('f.type'), status: t('f.status'), review: t('inst.review') };
-  return html`<table class="list responsive">
+  const filters = html`<nav class="chips" aria-label="${t('inst.filter')}">${chip('all', all.length)}${kinds.map((c) => chip(c, count(c)))}</nav>`;
+  if (!instances.length) return html`${filters}<p class="muted">${t('inst.noneOfKind')}</p>`;
+  return html`${filters}<table class="list responsive">
     <thead><tr>${Object.values(cols).map((c) => html`<th>${c}</th>`)}</tr></thead>
     <tbody>${instances.map((i) => {
       const c = M.reviewCounts(i.candidates, i.review);
@@ -670,7 +681,7 @@ async function tabInstances() {
           ${!i.named && ['queued', 'running', 'stuck'].includes(i.state) ? html`<br><small class="muted">${t('inst.naming')}</small>` : ''}
           ${i.request.group ? html`<br><small class="muted">${t('inst.group', { g: i.request.group.slice(-4) })}</small>` : ''}</td>
         <td data-label="${cols.created}">${when(i.request.created_at)} <small class="muted">${i.request.created_by || ''}</small></td>
-        <td data-label="${cols.type}">${typeName(i.request.type)}</td>
+        <td data-label="${cols.type}">${categoryTag(i.request.type)} <small class="muted">${typeName(i.request.type || 'compose')}</small></td>
         <td data-label="${cols.status}">${stateBadge(i.state, i.request.type)}
           ${i.progress?.partial ? html` <small class="muted">${t('inst.progressShort', { n: i.progress.written, total: i.progress.total })}</small>` : ''}</td>
         <td data-label="${cols.review}">${c.total ? countsText(c) : ''}</td>
@@ -796,7 +807,7 @@ async function viewInstance() {
   const styleModels = r.kavis?.length ? (await kaviNames(r.kavis)).join(', ') : '';
 
   const meta = html`<dl class="meta">
-    <dt>${t('f.type')}</dt><dd>${typeName(r.type)}</dd>
+    <dt>${t('f.type')}</dt><dd>${categoryTag(r.type)} ${typeName(r.type || 'compose')}</dd>
     ${r.brief ? html`<dt>${t(r.type === 'instruct' ? 'f.request' : 'f.subject')}</dt><dd class="dev">${r.brief}</dd>` : ''}
     ${r.target ? html`<dt>${t('f.target')}</dt><dd>${fileLabel(r.target)} <small class="muted">${r.target}</small></dd>` : ''}
     ${r.chandas ? html`<dt>${t('f.metre')}</dt><dd>${metreName(r.chandas)}</dd>` : ''}
