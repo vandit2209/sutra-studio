@@ -212,6 +212,7 @@ async function render() {
       const el = (c && document.getElementById(`cand-${c}`)) || (at && (document.getElementById(`verse-${at}`) || document.getElementById(`sarga-${at}`)));
       if (el) { el.scrollIntoView({ block: c ? 'center' : 'start' }); el.classList.add('flash'); }
     }
+    updateContents();
   } catch (e) {
     if (seq !== renderSeq) return;
     app.innerHTML = fmt(html`<div class="panel error"><h2>${t('err.load')}</h2><p>${explain(e)}</p>
@@ -356,10 +357,15 @@ function headingRow(h, num) {
 }
 
 function tabKavya(kavya) {
+  const contents = [];
   const sargas = kavya.sargas.map((s, si) => {
     const nums = M.numberSarga(s, si);
+    const entry = (item, kind, number) => html`<a class="dev ${kind}" href="${shareUrl(item.id)}"
+      data-target="${kind === 'chapter' ? 'sarga' : 'verse'}-${item.id}"><span>${number}</span>${item.title}</a>`;
+    contents.push(entry(s, 'chapter', si + 1));
+    for (const h of s.verses.filter(M.isHeading)) contents.push(entry(h, h.kind, nums.get(h.id)));
     const hasVerses = s.verses.some((v) => !M.isHeading(v));
-    return html`<section class="sarga" id="sarga-${s.id}">
+    return html`<section class="sarga" id="sarga-${s.id}" tabindex="-1">
     <h2 class="dev">${s.title}
       <button class="icon" title="${t('kavya.rename')}" aria-label="${t('kavya.rename')}" data-action="rename-sarga" data-sarga="${s.id}">✎</button>
       <button class="icon" title="${t('share.copy')}" aria-label="${t('share.copy')}" data-action="copy-link" data-at="${s.id}">🔗</button>
@@ -376,9 +382,45 @@ function tabKavya(kavya) {
     </p>
   </section>`;
   });
-  return html`<p class="muted hint">${t('kavya.hint')}</p>
-    ${sargas}
-    <p><button data-action="add-sarga">${t('kavya.addSarga')}</button></p>`;
+  return html`<div class="kavya-layout">
+    ${contents.length ? html`<aside class="contents">
+      <button type="button" aria-expanded="false" aria-controls="contents-list">${t('kavya.contents')}</button>
+      <nav id="contents-list" aria-label="${t('kavya.contents')}">
+        <strong>${t('kavya.contents')}</strong>${contents}
+      </nav>
+    </aside>` : ''}
+    <div class="kavya-text">
+      <p class="muted hint">${t('kavya.hint')}</p>
+      ${sargas}
+      <p><button data-action="add-sarga">${t('kavya.addSarga')}</button></p>
+    </div>
+  </div>`;
+}
+
+// Follow the last heading to reach the reading area, keeping it visible in the sidebar.
+function updateContents() {
+  const list = $('#contents-list');
+  if (!list) return;
+  const top = parseFloat(getComputedStyle($('.sarga')).scrollMarginTop) + 1;
+  let current = $('a', list);
+  for (const item of list.querySelectorAll('a')) {
+    if (document.getElementById(item.dataset.target).getBoundingClientRect().top > top) break;
+    current = item;
+  }
+  const previous = $('[aria-current]', list);
+  if (previous === current) return;
+  previous?.removeAttribute('aria-current');
+  current.setAttribute('aria-current', 'location');
+  const bounds = list.getBoundingClientRect();
+  const row = current.getBoundingClientRect();
+  if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+  if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+}
+
+window.addEventListener('scroll', updateContents, { passive: true });
+
+function closeContents() {
+  $('.contents button[aria-expanded="true"]')?.setAttribute('aria-expanded', 'false');
 }
 
 // ---------------------------------------------------------------- PDF / copy of a range of verses
@@ -2087,6 +2129,23 @@ const actions = {
 
 // ---------------------------------------------------------------- events
 document.addEventListener('click', (e) => {
+  const toggle = e.target.closest('.contents button');
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', toggle.getAttribute('aria-expanded') !== 'true');
+    if (toggle.getAttribute('aria-expanded') === 'true') {
+      $('#contents-list [aria-current]')?.scrollIntoView({ block: 'nearest' });
+    }
+    return;
+  }
+  closeContents();
+  const entry = e.target.closest('#contents-list a');
+  if (entry && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+    e.preventDefault();
+    const target = document.getElementById(entry.dataset.target);
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'start' });
+    return;
+  }
   const menu = $('#menu');
   if (!menu.hidden && !menu.contains(e.target) && !e.target.closest('[data-action=verse-menu], [data-action=heading-menu]')) hideMenu();
   if (pick && ctx.kavya && !e.target.closest('button, a')) {
@@ -2116,6 +2175,10 @@ document.addEventListener('contextmenu', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('.contents button[aria-expanded="true"]')) {
+    closeContents();
+    $('.contents button').focus();
+  }
   if (e.key === 'Escape') hideMenu();
   if (e.key === 'Enter' && pick && e.target.matches?.('.verse, .heading')) { e.preventDefault(); e.target.click(); }
   if (e.key === 'Enter' && e.target.matches?.('.candidate[data-cand]')) { e.preventDefault(); tapCandidate(e.target); }

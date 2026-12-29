@@ -105,6 +105,41 @@ summary { cursor: pointer; }
 .tabs a.active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
 
 /* kavya */
+main:has(.contents) { max-width: 1360px; }
+.kavya-layout { display: flex; gap: 2rem; align-items: flex-start; }
+.kavya-text { flex: 1; min-width: 0; }
+.contents { position: sticky; top: 4.5rem; flex: 0 0 clamp(15rem, 22vw, 19rem); }
+.contents button { display: none; }
+.contents nav {
+  max-height: calc(100dvh - 6rem); overflow-y: auto; overscroll-behavior: contain;
+  padding-right: 0.75rem; border-right: 1px solid var(--line);
+}
+.contents strong { display: block; margin: 0 0 0.65rem 0.65rem; }
+.contents a {
+  display: flex; gap: 0.55rem; align-items: baseline; padding: 0.45rem 0.65rem;
+  color: var(--ink); text-decoration: none; overflow-wrap: anywhere; border-radius: 5px;
+}
+.contents a span { font: 0.8rem 'Noto Sans', sans-serif; color: var(--muted); }
+.contents a.chapter { font-weight: 600; }
+.contents a.section { padding-left: 1.2rem; }
+.contents a.subsection { padding-left: 1.9rem; font-size: 0.95rem; }
+.contents a:hover { background: #f4ede0; }
+.contents a[aria-current] { color: var(--accent); background: #f6e7d4; box-shadow: inset 3px 0 var(--accent); }
+.contents a[aria-current] span { color: inherit; }
+@media (max-width: 860px) {
+  .kavya-layout { display: block; }
+  .contents { z-index: 4; width: fit-content; margin-bottom: 1rem; }
+  .contents button { display: flex; gap: 0.6rem; }
+  .contents button::after { content: '▾'; }
+  .contents button[aria-expanded="false"] + nav, .contents strong { display: none; }
+  .contents nav {
+    position: absolute; top: 100%; left: 0; width: min(22rem, calc(100vw - 2.5rem));
+    max-height: calc(100dvh - 10rem); background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 0.4rem; box-shadow: 0 6px 20px #1f243022;
+  }
+  .contents a { min-height: 44px; align-items: center; }
+  .contents + .kavya-text :is(.sarga, .heading, .verse) { scroll-margin-top: 8rem; }
+}
 .sarga { margin-bottom: 2rem; }
 .sarga h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.3rem; }
 .verse {

@@ -260,6 +260,7 @@ export const DICT = {
     'act.addKavi': "Adding poet",
 
     'kavya.hint': 'Right-click a verse or heading, or tap ⋯, to see where a verse came from, edit or reorder it, start a section or subsection at it, or send it back to staging.',
+    'kavya.contents': 'Contents',
     'kavya.rename': 'Rename chapter',
     'kavya.options': 'Options',
     'kavya.empty': 'No verses yet. Approve candidates from an instance to add them here.',
@@ -748,6 +749,7 @@ export const DICT = {
     'act.addKavi': "કવિ ઉમેરાય છે",
 
     'kavya.hint': 'શ્લોક ક્યાંથી આવ્યો તે જોવા, સુધારવા, ક્રમ બદલવા, ત્યાંથી નવો વિભાગ કે પેટા-વિભાગ શરૂ કરવા કે પાછો સમીક્ષામાં મોકલવા માટે શ્લોક કે શીર્ષક પર રાઇટ-ક્લિક કરો અથવા ⋯ દબાવો.',
+    'kavya.contents': 'અનુક્રમણિકા',
     'kavya.rename': 'સર્ગનું નામ બદલો',
     'kavya.options': 'વિકલ્પો',
     'kavya.empty': 'હજી કોઈ શ્લોક નથી. રચના-પ્રયાસમાંથી શ્લોક મંજૂર કરશો એટલે અહીં ઉમેરાશે.',
