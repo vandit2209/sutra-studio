@@ -370,6 +370,28 @@ details.add-study form { margin-top: 0.6rem; }
 .md h3 { font-size: 1.05rem; }
 .md blockquote { margin: 0.5rem 0; padding: 0.4rem 0.75rem; border-left: 3px solid var(--accent); background: #f6efe3; }
 .md p { margin: 0.35rem 0; }
+.md h2 { font-size: 1.25rem; border-bottom: 1px solid var(--line); padding-bottom: 0.25rem; }
+.md h4, .md h5, .md h6 { margin: 0.9rem 0 0.3rem; font-size: 1rem; }
+.md ul { margin: 0.3rem 0; padding-left: 1.4rem; }
+.md li { margin: 0.2rem 0; }
+.md li > ul { margin: 0.15rem 0; }
+.md hr { border: none; border-top: 1px solid var(--line); margin: 1.2rem 0; }
+.md code { font-size: 0.9em; background: #f3ede2; padding: 0.05rem 0.3rem; border-radius: 4px; overflow-wrap: anywhere; }
+.md pre { background: #f3ede2; padding: 0.6rem 0.8rem; border-radius: 6px; overflow-x: auto; }
+.md pre code { background: none; padding: 0; }
+.md-table { overflow-x: auto; margin: 0.6rem 0; }
+.md table { border-collapse: collapse; font-size: 0.92rem; min-width: 100%; }
+.md th, .md td { border: 1px solid var(--line); padding: 0.35rem 0.55rem; text-align: left; vertical-align: top; overflow-wrap: normal; }
+.md th { background: #f6efe3; }
+.md a { overflow-wrap: anywhere; }
+/* Instructions: Read (formatted) or Edit (Markdown); Read while editing previews unsaved text. */
+.view-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; align-self: flex-start; }
+.view-switch button { border: none; border-radius: 0; background: none; padding: 0.35rem 0.9rem; }
+.view-switch button[aria-pressed=true] { background: var(--accent); color: #fff; }
+.md-file .md-read { border: 1px solid var(--line); border-radius: var(--radius); padding: 0.4rem 1rem; background: #fffdf9; max-height: 75vh; overflow: auto; }
+.md-file.mode-read textarea, .md-file.mode-edit .md-read, .md-file .unsaved { display: none; }
+.md-file.mode-read:not([data-dirty]) > button.primary { display: none; }
+.md-file.mode-read[data-dirty] .unsaved { display: block; }
 fieldset.kavi-pick .check { margin: 0.3rem 0; }
 
 /* Versions of an instructions file */
@@ -378,7 +400,7 @@ ol.versions > li { padding: 0.65rem 0; border-bottom: 1px solid var(--line); dis
 ol.versions .msg { overflow-wrap: anywhere; }
 ol.versions .row button { font-size: 0.85rem; }
 .ver-body:empty { display: none; }
-pre.ver-text { max-height: 50vh; overflow: auto; background: #faf7f0; border: 1px solid var(--line); border-radius: 6px; padding: 0.6rem; margin: 0; }
+.ver-text { max-height: 50vh; overflow: auto; background: #faf7f0; border: 1px solid var(--line); border-radius: 6px; padding: 0.2rem 0.8rem; margin: 0; }
 
 /* Kavis: automatic learning, coverage grid, study history */
 .auto-panel { border-left: 4px solid var(--accent); }

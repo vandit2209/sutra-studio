@@ -1,6 +1,7 @@
 // Sutra Studio: the website. Reads and writes the private content repository through the GitHub API.
 import { Repo, ConflictError, GitHubError, bytesToBase64 } from './github.js';
 import * as M from './model.js';
+import { renderMarkdown } from './md.js';
 import { t, getLang, setLang, LANG_NAMES } from './i18n.js';
 
 // Mirrors tools/chandas.py (metres the checker supports). Free text is also accepted.
@@ -1017,20 +1018,7 @@ async function loadKavis() {
 
 /** A little Markdown, enough for the style guides: headings, quotes, lists, paragraphs, _italic_ and **bold**. */
 function mdLite(text) {
-  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])_(.+?)_(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>').replace(/`([^`]+)`/g, '<code>$1</code>');
-  const out = [];
-  let list = false;
-  for (const line of String(text || '').replace(/\r\n/g, '\n').split('\n')) {
-    const m = /^(#{1,4})\s+(.*)$/.exec(line);
-    const li = /^\s*[-*]\s+(.*)$/.exec(line);
-    if (!li && list) { out.push('</ul>'); list = false; }
-    if (m) out.push(`<h${m[1].length + 1}>${inline(m[2])}</h${m[1].length + 1}>`);
-    else if (li) { if (!list) { out.push('<ul>'); list = true; } out.push(`<li>${inline(li[1])}</li>`); }
-    else if (/^>\s?/.test(line)) out.push(`<blockquote>${inline(line.replace(/^>\s?/, ''))}</blockquote>`);
-    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
-  }
-  if (list) out.push('</ul>');
-  return raw(out.join('\n'));
+  return raw(renderMarkdown(text, { shift: 1 }));
 }
 
 const studyBadge = (st) => {
@@ -1271,15 +1259,24 @@ const instructionFiles = (pid) => [M.paths.projectInstructions(pid), 'instructio
 const fileLabel = (path) => (path === 'instructions.md' ? t('ins.general') : t('ins.project'));
 const normText = (s) => (s || '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
 
+/** Which view (read or edit) each instructions file is shown in, kept across refreshes of the page. */
+const mdViews = {};
+
 async function tabInstructions() {
   const projPath = M.paths.projectInstructions(ctx.pid);
   const [root, proj, instances] = await Promise.all([snap.text('instructions.md'), snap.text(projPath), loadInstances(ctx.pid)]);
   const asks = instances.filter((i) => i.request.type === 'instruct');
   const working = (path) => asks.some((i) => i.request.target === path && (i.state === 'queued' || i.state === 'running'));
   // `base` remembers which version of the file this page shows, so a save never overwrites newer changes.
-  const editor = (path, text, rows, saveLabel) => html`<form data-form="instructions" class="stack">
+  // Read (formatted) by default; Edit shows the Markdown. Read while editing previews the unsaved text.
+  const editor = (path, text, rows, saveLabel) => html`<form data-form="instructions" class="stack md-file mode-${mdViews[path] || 'read'}">
       <input type="hidden" name="path" value="${path}"><input type="hidden" name="base" value="${snap.blobSha(path) || ''}">
       ${working(path) ? html`<p class="note">${t('ins.busy')}</p>` : ''}
+      <div class="view-switch" role="group" aria-label="${t('md.view')}">
+        ${['read', 'edit'].map((v) => html`<button type="button" data-action="md-view" data-view="${v}" aria-pressed="${(mdViews[path] || 'read') === v}">${t(`md.${v}`)}</button>`)}
+      </div>
+      <p class="note unsaved">${t('md.unsaved')}</p>
+      <div class="md md-read dev">${text?.trim() ? raw(renderMarkdown(text)) : html`<p class="muted">${t('md.empty')}</p>`}</div>
       <textarea name="text" rows="${rows}" class="dev">${text || ''}</textarea><button class="primary">${saveLabel}</button></form>`;
   return html`<section class="panel ask-claude">
     <h2>${t('ins.askTitle')}</h2>
@@ -1670,7 +1667,7 @@ const forms = {
       // Claude or someone else changed the file after this page was opened: do not overwrite it.
       if ((s.blobSha(path) || '') !== base) throw new Error(t('ins.stale'));
       return [{ path, text: text.endsWith('\n') ? text : text + '\n' }];
-    }));
+    }).then((sha) => { mdViews[path] = 'read'; return sha; }));
   },
 
   async instruct(form, data) {
@@ -1961,6 +1958,20 @@ const actions = {
         ${dialogButtons(t('sarga.removeGo'))}</form>`);
   },
 
+  /** Switch an instructions file between the formatted text and the Markdown editor. */
+  'md-view'(el) {
+    const form = el.closest('form');
+    const view = el.dataset.view;
+    mdViews[form.querySelector('[name=path]').value] = view;
+    form.classList.toggle('mode-read', view === 'read');
+    form.classList.toggle('mode-edit', view === 'edit');
+    form.querySelectorAll('[data-action=md-view]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+    if (view === 'read') {
+      const text = form.querySelector('textarea').value;
+      form.querySelector('.md-read').innerHTML = text.trim() ? renderMarkdown(text, { shift: 1 }) : fmt(html`<p class="muted">${t('md.empty')}</p>`);
+    } else form.querySelector('textarea').focus({ preventScroll: true });
+  },
+
   'select-all': () => {
     document.querySelectorAll('.candidate.pending input[name=cand]').forEach((i) => { i.checked = true; });
     reviewForm().dataset.dirty = '1';
@@ -2110,7 +2121,7 @@ const actions = {
     const after = await textAt(c.sha);
     let view;
     if (mode === 'text') {
-      view = after == null ? html`<p class="muted">${t('ins.deleted')}</p>` : html`<pre class="notes dev ver-text">${after}</pre>`;
+      view = after == null ? html`<p class="muted">${t('ins.deleted')}</p>` : html`<div class="md dev ver-text">${raw(renderMarkdown(after, { shift: 1 }))}</div>`;
     } else {
       const before = await textAt(c.parents?.[0]?.sha);
       view = html`${before == null ? html`<p class="muted small">${t('ins.created')}</p>` : ''}${diffView(before || '', after || '')}`;
