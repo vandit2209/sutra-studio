@@ -369,7 +369,8 @@ function tabKavya(kavya) {
     <h2 class="dev">${s.title}
       <button class="icon" title="${t('kavya.rename')}" aria-label="${t('kavya.rename')}" data-action="rename-sarga" data-sarga="${s.id}">✎</button>
       <button class="icon" title="${t('share.copy')}" aria-label="${t('share.copy')}" data-action="copy-link" data-at="${s.id}">🔗</button>
-      ${hasVerses ? html`<button class="icon" title="${t('pdf.of')}" aria-label="${t('pdf.of')}" data-action="pdf-of" data-at="${s.id}">📄</button>` : ''}</h2>
+      ${hasVerses ? html`<button class="icon" title="${t('pdf.of')}" aria-label="${t('pdf.of')}" data-action="pdf-of" data-at="${s.id}">📄</button>` : ''}
+      <button class="icon" title="${t('sarga.remove')}" aria-label="${t('sarga.remove')}" data-action="remove-sarga" data-sarga="${s.id}">🗑</button></h2>
     ${s.verses.map((v) => (M.isHeading(v) ? headingRow(v, nums.get(v.id)) : html`<article class="verse" id="verse-${v.id}" tabindex="0" data-verse="${v.id}" data-origin="${v.origin?.instance || ''}">
         <div class="num">${nums.get(v.id)}</div>
         <div class="text dev">${v.text}</div>
@@ -1719,6 +1720,12 @@ const forms = {
       [{ path: M.paths.kavya(ctx.pid), json: M.editVerse(await s.json(M.paths.kavya(ctx.pid)), id, text, { by: me(), at: M.nowIso() }) }]));
   },
 
+  async 'remove-sarga'(form, data) {
+    const s0 = (await snap.json(M.paths.kavya(ctx.pid))).sargas.find((s) => s.id === data.get('sarga'));
+    if (!s0) throw new Error(t('sarga.gone'));
+    await removeSarga(s0, data.get('fate') === 'move' ? data.get('to') : null);
+  },
+
   async 'move-to-sarga'(form, data) {
     const id = data.get('verse');
     const { sargaId, headingId } = parseTarget(data.get('target'));
@@ -1787,6 +1794,28 @@ const forms = {
     });
   },
 };
+
+/**
+ * Remove chapter `s0`, moving its contents to chapter `moveTo`, or else sending its verses back to
+ * review: their candidates become pending again in their own instances.
+ */
+async function removeSarga(s0, moveTo) {
+  await act(t('act.removeSarga'), () => repo.commit(`studio: remove chapter "${s0.title}"`, async (s) => {
+    const { kavya, verses } = M.removeSarga(await s.json(M.paths.kavya(ctx.pid)), s0.id, { moveTo });
+    const changes = [{ path: M.paths.kavya(ctx.pid), json: kavya }];
+    if (moveTo) return changes;
+    const byInstance = new Map();
+    for (const v of verses) {
+      const o = v.origin;
+      if (o?.instance && o.candidate) byInstance.set(o.instance, [...(byInstance.get(o.instance) || []), o.candidate]);
+    }
+    for (const [iid, cands] of byInstance) {
+      const reviewPath = M.paths.file(ctx.pid, iid, 'review.json');
+      if (s.has(reviewPath)) changes.push({ path: reviewPath, json: M.resetReview(await s.json(reviewPath, {}), cands) });
+    }
+    return changes;
+  }));
+}
 
 const dialogButtons = (primary) => html`<div class="row dialog-actions"><button class="primary">${primary}</button><button type="button" data-action="close-dialog">${t('cancel')}</button></div>`;
 
@@ -1907,6 +1936,29 @@ const actions = {
     if (!title?.trim()) return;
     await act(t('act.renameSarga'), () => repo.commit(`studio: rename sarga to "${title.trim()}"`, async (s) =>
       [{ path: M.paths.kavya(ctx.pid), json: M.renameSarga(await s.json(M.paths.kavya(ctx.pid)), el.dataset.sarga, title.trim()) }]));
+  },
+
+  /** Remove a chapter: an empty one after a confirmation; one with verses asks where they go. */
+  async 'remove-sarga'(el) {
+    const kavya = await snap.json(M.paths.kavya(ctx.pid));
+    const s0 = kavya.sargas.find((s) => s.id === el.dataset.sarga);
+    if (!s0) return;
+    const n = s0.verses.filter((v) => !M.isHeading(v)).length;
+    if (!n) {
+      if (!confirm(t('sarga.removeEmpty', { title: s0.title }))) return;
+      await removeSarga(s0, null);
+      return;
+    }
+    const others = kavya.sargas.map((s, i) => ({ s, i })).filter(({ s }) => s.id !== s0.id);
+    const choice = (value, label, checked, extra = '') => html`<label class="check choice"><input type="radio" name="fate" value="${value}" ${checked ? 'checked' : ''}> <span>${label}${extra}</span></label>`;
+    openDialog(html`<h2 class="dev">${t('sarga.removeTitle', { title: s0.title })}</h2>
+      <form data-form="remove-sarga" class="stack"><input type="hidden" name="sarga" value="${s0.id}">
+        <p>${t('sarga.hasVerses', { n })}</p>
+        ${others.length ? choice('move', t('sarga.moveTo'), true, html` <select name="to" class="dev">${others.map(({ s, i }) =>
+          html`<option value="${s.id}" ${i === kavya.sargas.indexOf(s0) - 1 ? 'selected' : ''}>${i + 1}. ${s.title}</option>`)}</select>`) : ''}
+        ${choice('review', t('sarga.toReview'), !others.length)}
+        <p class="muted small">${t('sarga.undoHint')}</p>
+        ${dialogButtons(t('sarga.removeGo'))}</form>`);
   },
 
   'select-all': () => {
@@ -2200,6 +2252,7 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.name === 'cand') updateBulkBar();
+  if (e.target.matches?.('form[data-form=remove-sarga] select[name=to]')) e.target.form.querySelector('input[value=move]').checked = true;
   if (e.target.matches?.('select[data-auto-target]')) {
     saveAutoTarget(e.target.dataset.autoTarget, Number(e.target.value) || 0).catch((err) => toast(explain(err), 'error', 9000));
     return;

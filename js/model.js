@@ -259,6 +259,26 @@ export function renameSarga(kavya, sargaId, title) {
 }
 
 /**
+ * Remove a chapter. With `moveTo` (another chapter's id) everything in it (verses, sections and
+ * subsections, in order) is appended to the end of that chapter; without it the verses leave the
+ * kavya. Returns {kavya, sarga, verses}: the removed chapter and the verses it held, so the caller can
+ * send their candidates back to review.
+ */
+export function removeSarga(kavya, sargaId, { moveTo = null } = {}) {
+  const k = clone(kavya);
+  const i = k.sargas.findIndex((s) => s.id === sargaId);
+  if (i < 0) throw new Error('That chapter no longer exists (it may have been changed by someone else).');
+  const [sarga] = k.sargas.splice(i, 1);
+  const verses = sarga.verses.filter((v) => !isHeading(v));
+  if (moveTo) {
+    const target = k.sargas.find((s) => s.id === moveTo);
+    if (!target) throw new Error('The chapter to move the verses to no longer exists; choose another.');
+    target.verses.push(...sarga.verses);
+  }
+  return { kavya: k, sarga, verses };
+}
+
+/**
  * Approve candidates into a sarga: appended at the end of the sarga, at the end of the section or
  * subsection `headingId`, or inserted after `afterVerseId`.
  * Returns new {kavya, review}. Already-approved candidates are skipped.

@@ -64,6 +64,9 @@ label small { font-weight: 400; color: var(--muted); }
 label.check { flex-direction: row; align-items: baseline; gap: 0.5rem; font-weight: 400; }
 fieldset { border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }
 fieldset .check { margin: 0.35rem 0; }
+label.choice { align-items: center; }
+label.choice input[type=radio] { flex: none; accent-color: var(--accent); }
+label.choice select { margin: 0.25rem 0 0; }
 input, textarea, select {
   font: inherit; font-weight: 400; padding: 0.45rem 0.6rem; border: 1px solid #cfc6b5; border-radius: 6px; background: #fff; color: var(--ink);
   max-width: 100%;
